@@ -28,6 +28,13 @@ def state(page):
     return page.evaluate(f"JSON.parse(localStorage.getItem('{KEY}'))")
 
 
+def optional_practice_button(page, name):
+    controls = page.locator('details').filter(has=page.get_by_text("自動採点・タイマー",exact=True))
+    if controls.get_attribute("open") is None:
+        controls.locator("summary").click()
+    controls.get_by_role("button", name=name).click()
+
+
 def close(dialog):
     dialog.get_by_role("button", name="閉じる").click()
 
@@ -135,7 +142,7 @@ def verify_desktop(page, temp):
     expect(dialog).not_to_be_visible()
     assert state(page)["practices"][0]["score"] == 72
 
-    page.get_by_role("button", name="自動採点").click()
+    optional_practice_button(page, "自動採点")
     submit(dialog, "解答を入力")
     field(dialog, "q0", "２")
     field(dialog, "q1", "3,1")
@@ -146,7 +153,7 @@ def verify_desktop(page, temp):
     assert len(state(page)["practices"]) == 1
     close(dialog)
 
-    page.get_by_role("button", name="試験タイマー").click()
+    optional_practice_button(page, "試験タイマー")
     field(dialog, "minutes", 1)
     submit(dialog, "開始")
     expect(dialog.locator("#timer-value")).to_have_text("00:01:00")
@@ -157,7 +164,7 @@ def verify_desktop(page, temp):
         localStorage.setItem(key, JSON.stringify(state));
     }""")
     page.reload()
-    page.get_by_role("button", name="試験タイマー").click()
+    optional_practice_button(page, "試験タイマー")
     expect(dialog.locator("#timer-value")).to_have_text("00:00:39")
     submit(dialog, "一時停止")
     expect(dialog.get_by_text("一時停止中",exact=False)).to_be_visible()
@@ -168,7 +175,7 @@ def verify_desktop(page, temp):
     assert state(page)["sessions"][0]["minutes"] == 2
     close(dialog)
 
-    page.wait_for_function("navigator.serviceWorker.controller !== null")
+    page.wait_for_function("navigator.serviceWorker.controller !== null", polling=100)
     page.context.set_offline(True)
     page.reload(wait_until="load")
     expect(page.get_by_text("テスト演習", exact=True)).to_be_visible()
@@ -183,7 +190,7 @@ def verify_desktop(page, temp):
     fixture = json.loads((Path(__file__).parent.parent / "templates" / "answer-key.json").read_text())
     fixture.update(id="browser-test-key", title="ブラウザ採点検証", demo=False)
     key.write_text(json.dumps(fixture), encoding="utf-8")
-    page.get_by_role("button", name="自動採点").click()
+    optional_practice_button(page, "自動採点")
     dialog.get_by_role("button", name="正答JSONを読み込む").click()
     dialog.get_by_label("JSONファイル").set_input_files(key)
     submit(dialog, "読み込む")
@@ -230,6 +237,121 @@ def verify_mobile(page):
     close(page.locator("dialog"))
 
 
+def verify_paper(page, temp):
+    page.clock.set_fixed_time("2026-12-10T12:00:00Z")
+    page.goto(BASE)
+    dialog = page.locator("dialog")
+    fixture_dir = Path(__file__).parent.parent / "templates"
+    page.wait_for_function("navigator.serviceWorker.controller !== null", polling=100)
+    page.evaluate("""async () => {
+        const {defaultState} = await import('./core.mjs');
+        const state = defaultState();
+        state.version = 1;
+        delete state.practiceTemplates;
+        state.books.push({id:'legacy',title:'旧版の教材',subject:'物理',edition:'',unit:'',
+            pages:'',linked:'',numbers:['1']});
+        state.reviews.push({id:'history',bookId:'legacy',practiceId:'',title:'旧版の教材',subject:'物理',
+            unit:'',number:'1',mode:'shared',carry:false,step:0,due:'2026-12-12',
+            history:[{date:'2026-12-11',result:'×'}]});
+        localStorage.setItem('kagejitsu:state:v1',JSON.stringify(state));
+    }""")
+    page.reload()
+    go(page, "library")
+    expect(page.get_by_role("heading", name="旧版の教材")).to_be_visible()
+    page.get_by_role("button", name="参考書の目次JSONを読み込む").click()
+    dialog.get_by_label("JSONファイル").set_input_files(fixture_dir / "reference-books.json")
+    submit(dialog, "読み込む")
+    expect(dialog).not_to_be_visible()
+    assert state(page)["version"] == 2
+    assert state(page)["reviews"][0]["history"][0]["result"] == "×"
+
+    go(page, "practice")
+    template = json.loads((fixture_dir / "practice-templates.json").read_text())
+    # A second material in the same file proves the whole batch is committed together.
+    second = dict(template["templates"][0], id="another-fixture", title="架空の別教材")
+    template["templates"].append(second)
+    bad = temp / "bad-template.json"
+    bad.write_text(json.dumps({**template,"templates":[*template["templates"],{}]}))
+    page.get_by_role("button", name="演習テンプレートJSONを読み込む").click()
+    dialog.get_by_label("JSONファイル").set_input_files(bad)
+    submit(dialog, "読み込む")
+    expect(dialog.get_by_role("alert")).to_contain_text("3 件目")
+    assert state(page)["practiceTemplates"] == []
+    good = temp / "batch.json"
+    good.write_text(json.dumps(template))
+    dialog.get_by_label("JSONファイル").set_input_files(good)
+    submit(dialog, "読み込む")
+    expect(dialog.get_by_label("教材・試験回")).to_be_visible()
+    assert len(state(page)["practiceTemplates"]) == 2
+
+    def select_run(round_number, mode, picker_open=False):
+        if not picker_open:
+            page.get_by_role("button",name="テンプレートから記録").click()
+        dialog.get_by_label("教材・試験回").select_option(f"fictional-physics-2026:{round_number}")
+        submit(dialog, "入力へ")
+        dialog.get_by_label("記録方法").select_option(mode)
+
+    def result(text):
+        return expect(dialog.locator("#paper-score")).to_have_text(text)
+
+    select_run(1,"total",picker_open=True)
+    field(dialog,"total",0)
+    result("総合 0 / 20 点")
+    submit(dialog)
+    assert state(page)["practices"][-1]["score"] == 0
+
+    select_run(2,"sections")
+    field(dialog,"section0",0)
+    result("総合得点：未入力")
+    submit(dialog)
+    assert state(page)["practices"][-1]["score"] is None
+    assert state(page)["practices"][-1]["paper"]["scores"] == [0,None]
+    page.locator('[data-action="practice"][data-id]').filter(has_text="編集").first.click()
+    field(dialog,"section1",4)
+    result("総合 4 / 20 点")
+    submit(dialog)
+
+    select_run(1,"errors")
+    dialog.locator('[name="missed-0:0"]').check()
+    result("総合得点：未入力")
+    dialog.get_by_text("丸つけ完了・選んでいない小問はすべて正解").click()
+    result("総合 16 / 20 点 · 失点 4 点")
+    field(dialog,"manual",15)
+    result("総合 15 / 20 点")
+    field(dialog,"manual","")
+    submit(dialog)
+    assert state(page)["practices"][-1]["score"] == 16
+
+    select_run(2,"errors")
+    dialog.locator('[name="missed-1:0"]').check()
+    expect(dialog.get_by_text("配点の内訳または採点条件が未確定です。",exact=False)).to_be_visible()
+    result("総合得点：未入力")
+    submit(dialog)
+    assert state(page)["practices"][-1]["score"] is None
+
+    go(page,"analytics")
+    expect(page.get_by_role("heading",name="大問別得点")).to_be_visible()
+    expect(page.get_by_role("heading",name="単元別の誤答件数")).to_be_visible()
+    expect(page.get_by_role("heading",name="等加速度運動")).to_be_visible()
+    expect(page.get_by_role("heading",name="熱力学")).to_have_count(0)
+    go(page,"review")
+    row=page.locator(".row").filter(has_text="等加速度運動").first
+    expect(row).to_contain_text("架空の物理参考書")
+    row.get_by_role("button",name="詳細").click()
+    expect(dialog.get_by_text("p. 12–19 · 問題 1–5、例題A",exact=False)).to_be_visible()
+    close(dialog)
+
+    page.wait_for_function("navigator.serviceWorker.controller !== null", polling=100)
+    page.context.set_offline(True)
+    page.reload()
+    go(page,"practice")
+    select_run(1,"total")
+    field(dialog,"total",20)
+    submit(dialog)
+    assert state(page)["practices"][-1]["score"] == 20
+    page.context.set_offline(False)
+
+
 with sync_playwright() as playwright, tempfile.TemporaryDirectory() as temp:
     browser = playwright.chromium.launch(
         executable_path=os.environ.get("CHROMIUM_BIN", "/usr/bin/chromium")
@@ -246,4 +368,9 @@ with sync_playwright() as playwright, tempfile.TemporaryDirectory() as temp:
     mobile.on("pageerror", lambda error: errors.append(str(error)))
     verify_mobile(mobile)
     print("PASS mobile: five routes, viewport and dialog sizing (Chromium emulation)")
+    paper = browser.new_context(**playwright.devices["iPhone 13"]).new_page()
+    paper.set_default_timeout(7000)
+    paper.on("pageerror", lambda error: errors.append(str(error)))
+    verify_paper(paper, Path(temp))
+    print("PASS paper: v1 migration, atomic batch import, A/B/C, review references, analysis, offline")
     assert not errors, errors

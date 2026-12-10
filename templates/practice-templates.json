@@ -1,0 +1,63 @@
+{
+  "kind": "practice-templates",
+  "version": 1,
+  "templates": [
+    {
+      "id": "fictional-physics-2026",
+      "title": "架空の物理演習集",
+      "publisher": "架空出版社",
+      "year": 2026,
+      "subject": "物理",
+      "type": "予想問題集",
+      "mode": "common",
+      "source": {"description": "アプリの操作確認用に作成した架空データ", "status": "fictional"},
+      "runs": [
+        {
+          "round": 1,
+          "additive": true,
+          "sections": [
+            {
+              "number": "1",
+              "points": 10,
+              "field": "力学",
+              "references": [{"bookId": "fictional-reference-physics", "sectionId": "motion"}],
+              "questions": [
+                {"number": "問1", "answerNumbers": ["1"], "points": 4, "unit": "等加速度運動", "grading": {"kind": "fixed"}},
+                {"number": "問2", "answerNumbers": ["2"], "points": 6, "unit": "運動方程式", "grading": {"kind": "fixed"}}
+              ]
+            },
+            {
+              "number": "2",
+              "points": 10,
+              "field": "波動",
+              "questions": [
+                {"number": "問1", "answerNumbers": ["3"], "points": 10, "unit": "波の干渉", "grading": {"kind": "fixed"}}
+              ]
+            }
+          ]
+        },
+        {
+          "round": 2,
+          "sections": [
+            {
+              "number": "1",
+              "points": 15,
+              "field": "力学",
+              "questions": [
+                {
+                  "number": "問1",
+                  "answerNumbers": ["1", "2"],
+                  "points": 15,
+                  "unit": "運動方程式",
+                  "grading": {"kind": "allCorrect", "note": "2つの解答欄がそろって正解の場合に15点"},
+                  "references": [{"bookId": "fictional-reference-physics", "sectionId": "motion"}]
+                }
+              ]
+            },
+            {"number": "2", "points": 5, "field": "熱力学"}
+          ]
+        }
+      ]
+    }
+  ]
+}

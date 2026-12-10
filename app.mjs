@@ -2,13 +2,15 @@ import {
   TYPES, today, id, defaultState, validateState, validateKey, markReview, expandNumbers,
   proposals, grade, csv, timerElapsed, timerSeconds, escape as e,
 } from './core.mjs';
-import { pages, chrome, home, practice, library, books, analytics, review, reportText } from './views.mjs';
+import { pages, chrome, home, practice, library, books, filteredBooks, analytics, review, reportText } from './views.mjs';
 import {
   practiceForm, bookForm, bookProgress, reviewForm, planForm, universityForm, settingsForm, targetsForm,
   autoPicker, autoForm, autoResult, reportForm, timerForm, sessionForm,
 } from './forms.mjs';
 import { btn, form } from './ui.mjs';
 import demo from './demo.mjs';
+import { importBatch, paperSnapshot, paperResult, selectedErrors } from './paper.mjs';
+import { paperTitle, paperPicker, paperForm, readPaperForm, outlineBody, referenceBody } from './paper-ui.mjs';
 
 const STORAGE_KEY = 'kagejitsu:state:v1';
 const main = document.querySelector('#main');
@@ -18,7 +20,7 @@ const flags = { practice:{}, library:{}, analytics:{}, report:{} };
 let state = defaultState();
 let stored = null;
 let readError = false;
-let resultDraft, toastTimeout, registration, reloadOnUpdate;
+let resultDraft, paperDraft, toastTimeout, registration, reloadOnUpdate;
 
 function readState() {
   try {
@@ -109,6 +111,22 @@ const requiredNumber = v => v == null || v === '' ? NaN : Number(v);
 const reviewMarks = {'mark-x':'×','mark-part':'△','mark-ok':'○'};
 function savePractice(next,row) {
   upsert(next.practices,row);
+  if (row.paper) {
+    const missed = new Map(selectedErrors(row.paper).map(item=>[item.key,item]));
+    next.reviews = next.reviews.filter(item=>{
+      if (item.practiceId!==row.id || item.paperKey===undefined) return true;
+      if (missed.delete(item.paperKey)) return true;
+      if (item.history.length<=1 && item.step===0 && item.due===markReview({...item,history:[]},'×',item.history[0]?.date??row.date).due && !item.carry) return false;
+      item.practiceId='';
+      return true;
+    });
+    for (const [key,item] of missed) {
+      const review = newReview({title:row.title,subject:row.subject,mode:row.mode,practiceId:row.id,paperKey:key,
+        number:item.number,unit:item.unit});
+      next.reviews.push(markReview(review,'×',row.date));
+    }
+    return;
+  }
   const missed = new Set([...expandNumbers(row.wrong),...row.details.filter(d=>d.score<d.max).map(d=>d.number)]);
   for (const item of next.reviews.filter(r=>r.practiceId===row.id)) {
     item.title=row.title; item.subject=row.subject; item.mode=row.mode;
@@ -141,6 +159,33 @@ function confirmDelete(group,key) {
   toast('削除しました。');
   return true;
 }
+function batchModal(kind) {
+  const template = kind==='practice-templates';
+  const file = template ? 'practice-templates.json' : 'reference-books.json';
+  modal(template?'演習テンプレートを読み込む':'参考書の目次を読み込む',form('batch-import',
+    `<p>複数件を含むJSONを端末内に読み込みます。 <a href="./templates/${file}" download>形式見本（架空）</a></p>
+    <label>JSONファイル<input name="file" type="file" accept=".json,application/json" required></label>`,
+    {id:kind,submit:'読み込む'}));
+}
+function openPaper(template, paper, row) {
+  paperDraft = { template, paper };
+  modal(row?'演習記録を編集':paperTitle(template,paper.round),paperForm(template,paper,row));
+  updatePaper(dialog.querySelector('[data-form="paper"]'));
+}
+function updatePaper(target) {
+  for (const fieldset of target.querySelectorAll('[data-entry]')) {
+    fieldset.hidden = fieldset.disabled = fieldset.dataset.entry !== target.elements.entry.value;
+  }
+  const output=target.querySelector('#paper-score');
+  try {
+    const paper=readPaperForm(new FormData(target),paperDraft.paper);
+    const result=paperResult(paper);
+    output.textContent=result.score===null ? '総合得点：未入力' :
+      `総合 ${result.score} / ${result.max} 点${paper.entry==='errors'&&paper.manualScore===null ? ` · 失点 ${Math.round((result.max-result.score)*100)/100} 点` : ''}`;
+  } catch {
+    output.textContent=target.elements.entry.value==='total' && !target.elements.total.value ? '総合得点：未入力' : '配点の範囲内で入力してください。';
+  }
+}
 function importModal(type) {
   const backup=type==='import';
   modal(backup?'バックアップを復元':'正答データを読み込む',form(type,
@@ -151,11 +196,27 @@ function importModal(type) {
 const actions = {
   close:()=>dialog.close(),
   settings:()=>modal('設定',settingsForm(state)),
-  practice:k=>modal(k?'演習記録を編集':'演習を記録',practiceForm(state,find('practices',k))),
+  practice:k=>{
+    const row=find('practices',k);
+    if (row?.paper) openPaper(row,row.paper,row);
+    else modal(k?'演習記録を編集':'演習を記録',practiceForm(state,row));
+  },
+  'paper-pick':()=>modal('テンプレートから記録',paperPicker(state)),
+  'template-import':()=>batchModal('practice-templates'),
+  'outline-import':()=>batchModal('reference-books'),
+  outline:k=>{
+    const book=find('books',k);
+    modal(book.title,outlineBody(book));
+  },
   book:k=>modal(k?'教材を編集':'教材を登録',bookForm(state,find('books',k))),
   'book-progress': k=>modal(find('books',k).title,bookProgress(state,find('books',k))),
   'book-weak':k=>modal(find('books',k).title,bookProgress(state,find('books',k),true)),
-  'review-edit':k=>modal(k?'復習の詳細':'復習問題を追加',reviewForm(state,find('reviews',k))),
+  'review-edit':k=>{
+    const review=find('reviews',k);
+    const paper=find('practices',review?.practiceId)?.paper;
+    const references=paper && selectedErrors(paper).find(item=>item.key===review.paperKey)?.references;
+    modal(k?'復習の詳細':'復習問題を追加',referenceBody(state,references)+reviewForm(state,review));
+  },
   plan:k=>modal(k?'学習計画を編集':'学習計画を追加',planForm(find('plans',k))),
   university:k=>modal(k?'志望校を編集':'志望校を追加',universityForm(find('universities',k))),
   targets:()=>modal('科目別の目標得点率',targetsForm(state)),
@@ -241,6 +302,45 @@ const parseWeights = raw => splitLines(raw).map(([subject,rawMax,points,...extra
   return {subject,rawMax:requiredNumber(rawMax),points:requiredNumber(points)};
 });
 const submissions = {
+  'batch-import':async(data,kind)=>{
+    const values=importBatch(await readJSON(data),kind);
+    const templates=kind==='practice-templates';
+    const existing=templates ? state.practiceTemplates : state.books.filter(b=>b.outline).map(b=>b.outline);
+    const replacements=values.filter(item=>existing.some(old=>old.id===item.id)).length;
+    if (replacements && !window.confirm(`同じIDの ${replacements} 件の定義を更新しますか？ 過去の演習・復習記録は保持されます。`)) return;
+    change(next=>{
+      if (templates) for (const item of values) upsert(next.practiceTemplates,item);
+      else for (const outline of values) {
+        const old=next.books.find(book=>book.outline?.id===outline.id);
+        upsert(next.books,{
+          id:id(),unit:'',pages:'',linked:'',numbers:[],...old,
+          title:outline.title,subject:outline.subject,edition:outline.edition??'',outline,
+        });
+      }
+    });
+    if (templates) {
+      actions['paper-pick']();
+      toast(`${values.length} 件の教材を読み込みました。`);
+    } else finish(`${values.length} 件の目次を読み込みました。`);
+  },
+  'paper-open':data=>{
+    const [key,round]=data.get('run').split(':');
+    const template=find('practiceTemplates',key);
+    const run=template?.runs.find(r=>r.round===Number(round));
+    if (!run) throw Error('教材と試験回を選び直してください。');
+    openPaper(template,{...paperSnapshot(template,run),entry:'total',scores:run.sections.map(()=>null),
+      missed:[],confirmed:false,manualScore:null});
+  },
+  paper:(data,k)=>{
+    const {template,paper:snapshot}=paperDraft;
+    const paper=readPaperForm(data,snapshot);
+    const {score,max}=paperResult(paper);
+    const row=blankPractice({
+      mode:template.mode, type:template.type, title:paperTitle(template,paper.round), subject:template.subject, year:String(template.year),
+      ...find('practices',k), ...strings(data,'date attempt'), score,max,paper,
+    });
+    change(next=>savePractice(next,row)); finish(score===null?'得点未入力で保存しました。':'保存しました。');
+  },
   practice:(data,k)=>{
     const values=strings(data,'date mode type subject title year attempt unit cause note wrong university department method ability stage essay');
     const details=splitLines(data.get('details')).map(([number,score,max,unit='',...extra])=>{
@@ -255,7 +355,7 @@ const submissions = {
   },
   book:(data,k)=>{
     const old=find('books',k);
-    const row={id:k||id(),...strings(data,'title subject edition unit pages linked'),
+    const row={id:k||id(),...old,...strings(data,'title subject edition unit pages linked'),
       numbers:[...new Set([...(old?.numbers??[]),...expandNumbers(data.get('numbers'))])]};
     change(next=>{
       upsert(next.books,row);
@@ -385,13 +485,11 @@ document.addEventListener('submit',async event=>{
   } finally { if (button) button.disabled=false; }
 });
 function updateLibrary() {
-  const filters=flags.library;
-  const rows=state.books.filter(b=>(!filters.subject||b.subject===filters.subject)&&
-    [b.title,b.unit,b.edition,b.subject].join(' ').toLowerCase().includes((filters.query??'').toLowerCase()));
-  document.querySelector('#books').innerHTML=books(state,rows);
+  document.querySelector('#books').innerHTML=books(state,filteredBooks(state,flags.library));
 }
 document.addEventListener('input',event=>{
   const field=event.target;
+  if (field.form?.dataset.form==='paper') updatePaper(field.form);
   if (field.name==='query'&&field.closest('[data-filter="library"]')) {
     flags.library.query=field.value; updateLibrary();
   }
@@ -412,6 +510,7 @@ document.addEventListener('change',event=>{
     }
   }
   const target=field.form;
+  if (target?.dataset.form==='paper') updatePaper(target);
   if (target?.dataset.form==='practice') {
     if (field.name==='mode') {
       target.querySelector('#estimated').hidden=field.value!=='secondary';

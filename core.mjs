@@ -1,3 +1,5 @@
+import { paperResult, validTemplates, validOutline } from './paper.mjs';
+
 export const SUBJECTS = [
   ['国語', 200, 90], ['英語リーディング', 100, 80], ['英語リスニング', 100, 30],
   ['数学ⅠA', 100, 70], ['数学ⅡBC', 100, 70], ['物理', 100, 60], ['化学', 100, 60],
@@ -17,7 +19,7 @@ export const daysUntil = (date, from = today()) => Math.round((Date.parse(date) 
 export const pct = (score, max) => Math.round(1000 * score / max) / 10;
 export const ordered = rows => [...rows].reverse().sort((a, b) => b.date.localeCompare(a.date) || b.created - a.created);
 export const defaultState = () => ({
-  version: 1, settings: { theme: 'system', mode: 'common', budget: 120, targets: {}, subjects: structuredClone(SUBJECTS) },
+  version: 2, practiceTemplates: [], settings: { theme: 'system', mode: 'common', budget: 120, targets: {}, subjects: structuredClone(SUBJECTS) },
   practices: [], books: [], reviews: [], plans: [], sessions: [], keys: [], timer: null,
   universities: [{ id: 'kyushu', name: '九州大学', department: '理学部 物理学科', method: '', date: '', target: null, weights: [], secondary: [] }],
 });
@@ -54,8 +56,8 @@ export function expandNumbers(raw) {
 export function conversion(state, university) {
   function section(weights, mode) {
     const entries = weights.map(({ subject, points, rawMax }) => {
-      const row = latest(state, subject, mode, mode === 'secondary' ? r => r.university === university.name &&
-        (!university.department || r.department === university.department) && (!university.method || r.method === university.method) : undefined);
+      const row = latest(state, subject, mode, r => r.score !== null && (mode !== 'secondary' || (r.university === university.name &&
+        (!university.department || r.department === university.department) && (!university.method || r.method === university.method))));
       return { subject, points, available: Boolean(row && row.max === rawMax), value: row?.max === rawMax ? row.score / rawMax * points : null, estimated: Boolean(row?.estimated) };
     });
     const max = entries.reduce((sum, row) => sum + row.points, 0);
@@ -77,6 +79,7 @@ export function unitStats(state, rows = state.practices) {
     units.set(key, row);
   };
   for (const row of rows) {
+    if (row.paper) continue;
     if (row.details?.length) for (const item of row.details) add(row.subject, item.unit || row.unit, item.score, item.max, '演習');
     else add(row.subject, row.unit, row.score, row.max, '演習');
   }
@@ -107,7 +110,7 @@ export function proposals(state, date = today()) {
   const weakness = unitStats(state, state.practices.filter(r => r.mode === mode));
   const subjects = new Set([...state.settings.subjects.map(s => s.name), ...state.practices.filter(r => r.mode === mode).map(r => r.subject)]);
   const ranked = [...subjects].map(subject => {
-    const row = latest(state, subject, mode);
+    const row = latest(state, subject, mode, r => r.score !== null);
     const gap = row ? Math.max(0, (targetFor(state, subject, mode) ?? pct(row.score, row.max)) - pct(row.score, row.max)) : 0;
     const unit = weakness.find(r => r.subject === subject && r.score < r.max && r.count >= 2);
     const stale = row ? Math.max(0, Math.min(14, daysUntil(date, row.date))) : 14;
@@ -198,23 +201,30 @@ export function validateKey(key) {
   }
   return key;
 }
+function paperScore(row) {
+  const result = paperResult(row.paper);
+  return row.max === result.max && row.score === result.score;
+}
 export function validateState(data) {
   const check = (condition, label) => { if (!condition) throw Error(label + 'の形式が正しくありません。'); };
-  check(object(data) && data.version === 1, 'バックアップのバージョン');
+  check(object(data) && [1, 2].includes(data.version), 'バックアップのバージョン');
+  if (data.version === 1) data = { ...data, version:2, practiceTemplates:[] };
+  check(validTemplates(data.practiceTemplates), '演習テンプレート');
   const s = data.settings;
   check(object(s) && ['system', 'light', 'dark'].includes(s.theme) && ['common', 'secondary'].includes(s.mode) &&
     int(s.budget, 0, 720) && object(s.targets) && Object.entries(s.targets).every(([k, v]) => /^(common|secondary):.+/.test(k) && num(v, 0, 100)) &&
     arr(s.subjects, row => object(row) && name(row.name) && num(row.max, 1) && int(row.minutes, 1, 600), 100) &&
     s.subjects.length && unique(s.subjects, row => row.name), '設定');
   check(rows(data.practices, r => date(r.date) && timestamp(r.created) && mode(r.mode) && r.mode !== 'shared' &&
-    TYPES.includes(r.type) && name(r.subject) && name(r.title) && score(r) && ['first', 'redo'].includes(r.attempt) &&
+    TYPES.includes(r.type) && name(r.subject) && name(r.title) && (r.paper ? paperScore(r) : score(r)) && ['first', 'redo'].includes(r.attempt) &&
     ['year', 'unit', 'cause', 'note', 'wrong', 'university', 'department', 'method', 'ability', 'stage', 'essay'].every(k => str(r[k])) &&
     typeof r.estimated === 'boolean' && typeof r.shortage === 'boolean' && num(r.minutes, 0, 1440) &&
     arr(r.details, d => score(d) && name(d.number) && str(d.unit, 200), 500) && unique(r.details, d => d.number)), '演習記録');
   check(rows(data.books, r => name(r.title) && name(r.subject) && str(r.edition) && str(r.unit, 200) && str(r.pages) &&
-    str(r.linked, 200) && arr(r.numbers, x => str(x, 80) && Boolean(x), 5000) && unique(r.numbers, x => x)), '教材');
+    str(r.linked, 200) && (r.outline === undefined || validOutline(r.outline)) && arr(r.numbers, x => str(x, 80) && Boolean(x), 5000) && unique(r.numbers, x => x)), '教材');
+  check(unique(data.books.filter(r => r.outline), r => r.outline.id), '参考書ID');
   check(rows(data.reviews, r => name(r.title) && name(r.subject) && str(r.unit, 200) && name(r.number) &&
-    str(r.bookId, 200) && str(r.practiceId, 200) && mode(r.mode) && typeof r.carry === 'boolean' &&
+    str(r.bookId, 200) && str(r.practiceId, 200) && (r.paperKey === undefined || (str(r.paperKey, 10) && /^\d+:\d+$/.test(r.paperKey))) && mode(r.mode) && typeof r.carry === 'boolean' &&
     int(r.step, 0, 4) && (r.due === '' || date(r.due)) && arr(r.history, h => object(h) && date(h.date) && ['×', '△', '○'].includes(h.result))), '復習');
   check(data.reviews.every(r => (!r.bookId || data.books.some(b => b.id === r.bookId && b.numbers.includes(r.number))) &&
     (!r.practiceId || data.practices.some(p => p.id === r.practiceId))), '復習の参照');

@@ -1,0 +1,468 @@
+import {
+  TYPES, today, id, defaultState, validateState, validateKey, markReview, expandNumbers,
+  proposals, grade, csv, timerElapsed, timerSeconds, escape as e,
+} from './core.mjs';
+import { pages, chrome, home, practice, library, books, analytics, review, reportText } from './views.mjs';
+import {
+  practiceForm, bookForm, bookProgress, reviewForm, planForm, universityForm, settingsForm, targetsForm,
+  autoPicker, autoForm, autoResult, reportForm, timerForm, sessionForm,
+} from './forms.mjs';
+import { btn, form } from './ui.mjs';
+import demo from './demo.mjs';
+
+const STORAGE_KEY = 'kagejitsu:state:v1';
+const main = document.querySelector('#main');
+const dialog = document.querySelector('#dialog');
+const toastElement = document.querySelector('#toast');
+const flags = { practice:{}, library:{}, analytics:{}, report:{} };
+let state = defaultState();
+let stored = null;
+let readError = false;
+let resultDraft, toastTimeout, registration, reloadOnUpdate;
+
+function readState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    state = raw === null ? defaultState() : validateState(JSON.parse(raw));
+    stored = raw;
+    readError = false;
+  } catch {
+    readError = true;
+  }
+}
+readState();
+function toast(message) {
+  const target = dialog.open ? dialog.querySelector('.dialog-status') : toastElement;
+  toastElement.textContent = '';
+  target.textContent = message;
+  clearTimeout(toastTimeout);
+  toastTimeout = setTimeout(() => { target.textContent = ''; }, 5500);
+}
+function page() {
+  const key=location.hash.slice(1);
+  return pages.some(p=>p[0]===key) ? key : 'home';
+}
+const renderers = { home, practice, library, analytics, review };
+function render() {
+  const route=page();
+  if (state.settings.theme==='system') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme=state.settings.theme;
+  chrome(route,state,!readError);
+  if (registration?.waiting && navigator.serviceWorker.controller) {
+    document.querySelector('#topbar .actions').insertAdjacentHTML('afterbegin',btn('更新を適用','update-app'));
+  }
+  main.innerHTML = (readError ? '<p class="error" role="alert">保存データを読み込めません。設定から、確認済みのJSONバックアップを復元できます。</p>' : '') +
+    renderers[route](state,flags[route],TYPES);
+}
+function modal(title, body) {
+  dialog.innerHTML = `<header class="dialog-head spread"><h2 id="dialog-title">${e(title)}</h2>${btn('','close','','icon-only ghost','close')}</header>
+    <p class="dialog-status" role="status"></p><div class="dialog-body">${body}</div>`;
+  if (!dialog.open) dialog.showModal();
+  else dialog.querySelector('.dialog-head button').focus({preventScroll:true});
+  dialog.scrollTop=0;
+  tick();
+}
+function persist(next, { restore=false } = {}) {
+  validateState(next);
+  if (readError && !restore) throw Error('保存データを読み込めないため、先にバックアップを復元してください。');
+  try {
+    if (!restore && localStorage.getItem(STORAGE_KEY) !== stored) throw Error('別の画面でデータが更新されました。この画面を閉じて、もう一度開いてください。');
+    const payload=JSON.stringify(next);
+    localStorage.setItem(STORAGE_KEY,payload);
+    stored=payload;
+  } catch (error) {
+    if (error.name === 'QuotaExceededError' || error.name === 'SecurityError') throw Error('端末に保存できませんでした。ブラウザの保存設定と空き容量を確認してください。');
+    throw error;
+  }
+  state=next;
+  readError=false;
+  render();
+}
+function change(update) {
+  const next=structuredClone(state);
+  update(next);
+  persist(next);
+}
+function finish(message='保存しました。') {
+  dialog.close();
+  toast(message);
+}
+const find = (group,key) => state[group].find(r=>r.id===key);
+const keyById = key => key===demo.id ? demo : find('keys',key);
+function upsert(rows,row) {
+  const index=rows.findIndex(r=>r.id===row.id);
+  if (index===-1) rows.push(row);
+  else rows[index]=row;
+}
+function newReview(values={}) {
+  return { id:id(), title:'', subject:'', number:'', unit:'', bookId:'', practiceId:'', mode:'shared',
+    carry:false, step:0, due:'', history:[], ...values };
+}
+function blankPractice(values={}) {
+  return {
+    id:id(),created:Date.now(),mode:'common',estimated:false,shortage:false,year:'',unit:'',cause:'',note:'',
+    wrong:'',university:'',department:'',method:'',ability:'',stage:'',essay:'',minutes:0,details:[],...values,
+  };
+}
+const splitLines = raw => raw.split(/\r?\n/).filter(s=>s.trim()).map(s=>s.split(/[|｜]/).map(v=>v.trim()));
+const requiredNumber = v => v == null || v === '' ? NaN : Number(v);
+const reviewMarks = {'mark-x':'×','mark-part':'△','mark-ok':'○'};
+function savePractice(next,row) {
+  upsert(next.practices,row);
+  const missed = new Set([...expandNumbers(row.wrong),...row.details.filter(d=>d.score<d.max).map(d=>d.number)]);
+  for (const item of next.reviews.filter(r=>r.practiceId===row.id)) {
+    item.title=row.title; item.subject=row.subject; item.mode=row.mode;
+    if (!missed.has(item.number)) item.practiceId='';
+    else missed.delete(item.number);
+  }
+  for (const number of missed) {
+    const detail=row.details.find(d=>d.number===number);
+    const item=newReview({title:row.title,subject:row.subject,number,unit:detail?.unit||row.unit,mode:row.mode,practiceId:row.id});
+    next.reviews.push(markReview(item,detail && detail.score>0 ? '△' : '×',row.date));
+  }
+}
+function download(name, content, type) {
+  const url=URL.createObjectURL(new Blob([content],{type}));
+  const a=document.createElement('a');
+  a.href=url; a.download=name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+function confirmDelete(group,key) {
+  if (!window.confirm(group==='books'?'教材と問題の進捗・復習履歴を削除しますか？':'この記録を削除しますか？')) return false;
+  change(next=>{
+    next[group] = next[group].filter(r=>r.id!==key);
+    if (group==='books') {
+      next.reviews=next.reviews.filter(r=>r.bookId!==key);
+      next.books.forEach(r=>{ if (r.linked===key) r.linked=''; });
+    }
+    if (group==='practices') next.reviews.forEach(r=>{ if (r.practiceId===key) r.practiceId=''; });
+  });
+  toast('削除しました。');
+  return true;
+}
+function importModal(type) {
+  const backup=type==='import';
+  modal(backup?'バックアップを復元':'正答データを読み込む',form(type,
+    (backup ? '<p>復元すると、この端末の全記録・設定を置き換えます。</p>' :
+      '<p>確認済みの正答と配点を記入したJSONを選択してください。 <a href="./templates/answer-key.json" download>形式見本（架空）</a></p>')+
+    '<label>JSONファイル<input name="file" type="file" accept=".json,application/json" required></label>',{submit:backup?'内容を確認して復元':'読み込む'}));
+}
+const actions = {
+  close:()=>dialog.close(),
+  settings:()=>modal('設定',settingsForm(state)),
+  practice:k=>modal(k?'演習記録を編集':'演習を記録',practiceForm(state,find('practices',k))),
+  book:k=>modal(k?'教材を編集':'教材を登録',bookForm(state,find('books',k))),
+  'book-progress': k=>modal(find('books',k).title,bookProgress(state,find('books',k))),
+  'book-weak':k=>modal(find('books',k).title,bookProgress(state,find('books',k),true)),
+  'review-edit':k=>modal(k?'復習の詳細':'復習問題を追加',reviewForm(state,find('reviews',k))),
+  plan:k=>modal(k?'学習計画を編集':'学習計画を追加',planForm(find('plans',k))),
+  university:k=>modal(k?'志望校を編集':'志望校を追加',universityForm(find('universities',k))),
+  targets:()=>modal('科目別の目標得点率',targetsForm(state)),
+  'toggle-plan':k=>change(next=>{ const p=next.plans.find(r=>r.id===k); p.done=!p.done; }),
+  proposal:k=>{
+    const proposal=proposals(state)[Number(k)];
+    if (proposal) modal('提案から計画を作成',planForm(proposal));
+  },
+  'book-mark':(k,data)=>{
+    const book=find('books',k);
+    const old=state.reviews.find(r=>r.bookId===k&&r.number===data.number);
+    const item=old ?? newReview({bookId:k,title:book.title,subject:book.subject,unit:book.unit,number:data.number});
+    change(next=>upsert(next.reviews,markReview(item,data.result)));
+    modal(book.title,bookProgress(state,book,data.weak==='true'));
+    [...dialog.querySelectorAll('[data-action="book-mark"]')].find(b=>b.dataset.number===data.number&&b.dataset.result===data.result)?.focus();
+    toast('進捗を記録しました。');
+  },
+  auto:()=>modal('自動採点',autoPicker(state,demo)),
+  'auto-key':k=>modal('解答を入力',autoForm(keyById(k))),
+  report:()=>modal('ChatGPT用レポート',reportForm(state,flags.report)),
+  'copy-report':async()=>{
+    const text=dialog.querySelector('#report-result');
+    try {
+      await navigator.clipboard.writeText(text.value);
+      toast('レポートをコピーしました。');
+    } catch {
+      text.focus(); text.select();
+      if (document.execCommand('copy')) toast('レポートをコピーしました。');
+      else toast('テキストを選択しました。端末のコピー操作を使ってください。');
+    }
+  },
+  export:()=>download(`kagejitsu-${today()}.json`,JSON.stringify(state,null,2),'application/json'),
+  csv:()=>download(`kagejitsu-${today()}.csv`,csv(state.practices),'text/csv;charset=utf-8'),
+  import:()=>importModal('import'),
+  'key-import':()=>importModal('key-import'),
+  timer:k=>modal('学習タイマー',timerForm(state,k==='exam')),
+  'timer-toggle':()=>{
+    const t=state.timer;
+    const now=Date.now();
+    if (t.limit && timerElapsed(t,now)>=t.limit) return;
+    change(next=>{ next.timer={...t,elapsed:timerElapsed(t,now),started:t.started===null?now:null}; });
+    actions.timer();
+  },
+  'timer-finish':()=>{
+    const timer=state.timer;
+    if (timer.started!==null) {
+      const elapsed=timerElapsed(timer);
+      change(next=>{ next.timer={...timer,elapsed,started:null}; });
+    }
+    modal('学習時間を確認',sessionForm(state,{subject:timer.subject,date:timer.date,minutes:Math.max(.01,Math.min(1440,Math.round(state.timer.elapsed/600)/100)),finish:true}));
+  },
+  'timer-discard':()=>{
+    if (window.confirm('計測中のタイマーを破棄しますか？')) {
+      change(next=>{ next.timer=null; });
+      actions.timer();
+    }
+  },
+  session:k=>modal('学習時間を記録',sessionForm(state,find('sessions',k))),
+  'update-app':()=>{
+    if (dialog.open) throw Error('入力を保存して閉じてから更新してください。');
+    reloadOnUpdate=true;
+    registration?.waiting?.postMessage('ACTIVATE_UPDATE');
+  },
+};
+for (const [action,mark] of Object.entries(reviewMarks)) actions[action]=k=>{
+  change(next=>upsert(next.reviews,markReview(find('reviews',k),mark)));
+  toast('復習結果を記録しました。');
+};
+for (const [action,group] of Object.entries({
+  practice:'practices',book:'books',review:'reviews',plan:'plans',university:'universities',key:'keys',session:'sessions',
+})) actions['delete-'+action]=k=>{
+  if (confirmDelete(group,k) && dialog.open) {
+    if (group==='keys') actions.auto();
+    else if (group==='sessions') actions.timer();
+    else dialog.close();
+  }
+};
+
+const strings = (data,keys) => Object.fromEntries(keys.split(' ').map(key=>[key,data.get(key)?.trim()??'']));
+const number = (data,key) => requiredNumber(data.get(key));
+const parseWeights = raw => splitLines(raw).map(([subject,rawMax,points,...extra])=>{
+  if (extra.length) throw Error('配点は「科目｜元の満点｜換算満点」で入力してください。');
+  return {subject,rawMax:requiredNumber(rawMax),points:requiredNumber(points)};
+});
+const submissions = {
+  practice:(data,k)=>{
+    const values=strings(data,'date mode type subject title year attempt unit cause note wrong university department method ability stage essay');
+    const details=splitLines(data.get('details')).map(([number,score,max,unit='',...extra])=>{
+      if (extra.length) throw Error('問題別得点は「番号｜得点｜満点｜単元」で入力してください。');
+      return {number,score:requiredNumber(score),max:requiredNumber(max),unit};
+    });
+    if (number(data,'score')>number(data,'max')) throw Error('得点を満点以下にしてください。');
+    if (values.mode==='common') Object.assign(values,{university:'',department:'',method:'',ability:'',stage:'',essay:''});
+    const row=blankPractice({...find('practices',k),...values,score:number(data,'score'),max:number(data,'max'),
+      estimated:values.mode==='secondary'&&data.has('estimated'),shortage:data.has('shortage'),minutes:Number(data.get('minutes')),details});
+    change(next=>savePractice(next,row)); finish();
+  },
+  book:(data,k)=>{
+    const old=find('books',k);
+    const row={id:k||id(),...strings(data,'title subject edition unit pages linked'),
+      numbers:[...new Set([...(old?.numbers??[]),...expandNumbers(data.get('numbers'))])]};
+    change(next=>{
+      upsert(next.books,row);
+      for (const item of next.reviews.filter(r=>r.bookId===row.id)) {
+        item.title=row.title; item.subject=row.subject;
+        if (item.unit===old?.unit) item.unit=row.unit;
+      }
+    });
+    finish();
+  },
+  'review-edit':(data,k)=>{
+    const old=find('reviews',k);
+    const row=newReview({...old,...strings(data,'title subject number unit mode due'),carry:data.has('carry')});
+    if (old?.bookId && row.number!==old.number) throw Error('教材の問題番号は変更できません。');
+    if (row.due && row.step===4) row.step=3;
+    change(next=>upsert(next.reviews,row)); finish();
+  },
+  plan:(data,k)=>{
+    const row={id:k||id(),...strings(data,'date title reason'),minutes:number(data,'minutes'),done:find('plans',k)?.done??false};
+    change(next=>upsert(next.plans,row)); finish();
+  },
+  university:(data,k)=>{
+    const row={id:k||id(),...strings(data,'name department method date'),target:data.get('target')===''?null:number(data,'target'),
+      weights:parseWeights(data.get('weights')),secondary:parseWeights(data.get('secondary'))};
+    change(next=>upsert(next.universities,row)); finish();
+  },
+  targets:data=>{
+    const targets={};
+    for (const mode of ['common','secondary']) for (const [subject,value,...extra] of splitLines(data.get(mode))) {
+      if (!subject || extra.length || Object.hasOwn(targets,mode+':'+subject)) throw Error('科目名と数値を1行ずつ指定してください。');
+      targets[mode+':'+subject]=requiredNumber(value);
+    }
+    change(next=>{ next.settings.targets=targets; }); finish();
+  },
+  settings:data=>{
+    change(next=>Object.assign(next.settings,strings(data,'theme mode'),{budget:number(data,'budget')}));
+    finish('設定を保存しました。');
+  },
+  subjects:data=>{
+    const subjects=splitLines(data.get('subjects')).map(([name,max,minutes,...extra])=>{
+      if (extra.length) throw Error('科目・満点・タイマー分数を指定してください。');
+      return {name,max:requiredNumber(max),minutes:requiredNumber(minutes)};
+    });
+    change(next=>{ next.settings.subjects=subjects; }); finish();
+  },
+  import:async data=>{
+    const incoming=validateState(await readJSON(data));
+    if (!window.confirm(`演習 ${incoming.practices.length} 件・教材 ${incoming.books.length} 件を含むバックアップで、この端末のデータを上書きしますか？`)) return;
+    persist(incoming,{restore:true});
+    finish('バックアップを復元しました。');
+  },
+  'key-import':async data=>{
+    const key=validateKey(await readJSON(data));
+    if (key.id===demo.id) throw Error('このIDは内蔵の架空データ用です。');
+    if (find('keys',key.id)&&!window.confirm('同じIDの正答データを上書きしますか？')) return;
+    change(next=>upsert(next.keys,key));
+    actions.auto(); toast('正答データを登録しました。');
+  },
+  'auto-open':data=>actions['auto-key'](data.get('key')),
+  'auto-grade':(data,k)=>{
+    const key=keyById(k);
+    const groups=[...new Set(key.questions.map(q=>q.group).filter(Boolean))];
+    const answers=Object.fromEntries(key.questions.map((q,i)=>[q.number,data.get('q'+i)]));
+    const selected=Object.fromEntries(groups.map((g,i)=>[g,data.get('g'+i)]));
+    resultDraft={key,result:grade(key,answers,selected)};
+    modal('採点結果',autoResult(key,resultDraft.result));
+  },
+  'auto-save':(data,k)=>{
+    const {key,result}=resultDraft;
+    if (k!==key.id) throw Error('再度採点してください。');
+    if (key.demo) { actions.auto(); return; }
+    const row=blankPractice({title:key.title,subject:key.subject,year:String(key.year),type:key.type,
+      mode:data.get('mode'),date:data.get('date'),attempt:data.get('attempt'),...result});
+    change(next=>savePractice(next,row)); resultDraft=null; finish();
+  },
+  'timer-start':data=>{
+    if (state.timer) throw Error('計測中のタイマーを終了してください。');
+    const now=Date.now();
+    change(next=>{ next.timer={subject:data.get('subject').trim(),date:today(now),limit:data.get('kind')==='countdown'?number(data,'minutes')*60000:0,elapsed:0,started:now}; });
+    actions.timer();
+  },
+  session:(data,k)=>{
+    const row={id:k||id(),...strings(data,'subject date'),minutes:number(data,'minutes')};
+    change(next=>{
+      upsert(next.sessions,row);
+      if (data.has('finish')) next.timer=null;
+    });
+    actions.timer(); toast('学習時間を保存しました。');
+  },
+};
+async function readJSON(data) {
+  const file=data.get('file');
+  if (!file?.size || file.size>15*1024*1024) throw Error('15 MB以内のJSONファイルを選択してください。');
+  try { return JSON.parse(await file.text()); }
+  catch { throw Error('JSONを読み取れませんでした。ファイル形式を確認してください。'); }
+}
+function tick() {
+  const out=dialog.querySelector('#timer-value');
+  if (!out || !state.timer) return;
+  const seconds=timerSeconds(state.timer);
+  const parts=[Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60];
+  const formatted=parts.map(x=>String(x).padStart(2,'0')).join(':');
+  if (out.textContent!==formatted) out.textContent=formatted;
+  dialog.querySelector('#timer-finished').hidden=!(state.timer.limit&&seconds===0);
+  dialog.querySelector('[data-action="timer-toggle"]').disabled=Boolean(state.timer.limit&&seconds===0);
+}
+document.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-action]');
+  if (!button) return;
+  try { await actions[button.dataset.action]?.(button.dataset.id,button.dataset); }
+  catch(error) {
+    const feedback=dialog.open&&dialog.querySelector('.error');
+    if (feedback) { feedback.textContent=error.message; feedback.hidden=false; }
+    else window.alert(error.message);
+  }
+});
+document.addEventListener('submit',async event=>{
+  const target=event.target;
+  if (!target.dataset.form) return;
+  event.preventDefault();
+  const button=event.submitter;
+  if (button) button.disabled=true;
+  try { await submissions[target.dataset.form](new FormData(target),target.dataset.id); }
+  catch(error) {
+    const feedback=target.querySelector('.error');
+    feedback.textContent=error.message; feedback.hidden=false;
+  } finally { if (button) button.disabled=false; }
+});
+function updateLibrary() {
+  const filters=flags.library;
+  const rows=state.books.filter(b=>(!filters.subject||b.subject===filters.subject)&&
+    [b.title,b.unit,b.edition,b.subject].join(' ').toLowerCase().includes((filters.query??'').toLowerCase()));
+  document.querySelector('#books').innerHTML=books(state,rows);
+}
+document.addEventListener('input',event=>{
+  const field=event.target;
+  if (field.name==='query'&&field.closest('[data-filter="library"]')) {
+    flags.library.query=field.value; updateLibrary();
+  }
+});
+document.addEventListener('change',event=>{
+  const field=event.target;
+  const filter=field.closest('[data-filter]')?.dataset.filter;
+  if (filter==='report') {
+    const get=name=>dialog.querySelector(`[name="${name}"]`).value;
+    flags.report={type:Number(get('reportType')),detail:get('reportSize')==='long',subject:get('reportSubject'),university:get('reportUniversity')};
+    dialog.querySelector('#report-result').value=reportText(state,flags.report);
+  } else if (filter) {
+    flags[filter][field.name]=field.value;
+    if (filter==='library') updateLibrary();
+    else {
+      render();
+      main.querySelector(`[data-filter] [name="${field.name}"]`)?.focus();
+    }
+  }
+  const target=field.form;
+  if (target?.dataset.form==='practice') {
+    if (field.name==='mode') {
+      target.querySelector('#estimated').hidden=field.value!=='secondary';
+      target.querySelector('#secondary-fields').hidden=field.value!=='secondary';
+      if (!target.dataset.id) {
+        target.elements.type.value=TYPES[field.value==='common'?0:4];
+        target.elements.max.value=field.value==='common'?(state.settings.subjects.find(s=>s.name===target.elements.subject.value)?.max??''):'';
+      }
+    } else if (field.name==='subject' && !target.dataset.id && target.elements.mode.value==='common') {
+      target.elements.max.value=state.settings.subjects.find(s=>s.name===field.value.trim())?.max??'';
+    }
+  }
+  if (target?.dataset.form==='timer-start'&&field.name==='subject') {
+    const preset=state.settings.subjects.find(s=>s.name===field.value.trim());
+    if (preset) target.elements.minutes.value=preset.minutes;
+  }
+});
+window.addEventListener('hashchange',()=>{
+  if (location.hash==='#main') return;
+  render(); main.focus({preventScroll:true}); window.scrollTo(0,0);
+});
+window.addEventListener('storage',event=>{
+  if (event.key===STORAGE_KEY || event.key===null) {
+    if (dialog.open) { toast('別の画面で更新されました。保存前にフォームを開き直してください。'); }
+    else { readState(); render(); }
+  }
+});
+dialog.addEventListener('close',()=>{
+  if (localStorageAvailable() && localStorage.getItem(STORAGE_KEY)!==stored&&!readError) { readState(); render(); }
+});
+function localStorageAvailable() {
+  try { localStorage.getItem(STORAGE_KEY); return true; }
+  catch { return false; }
+}
+let lastDate=today();
+setInterval(()=>{
+  tick();
+  const date=today();
+  if (lastDate!==date) { lastDate=date; render(); }
+},250);
+document.addEventListener('visibilitychange',()=>{
+  if (!document.hidden) { tick(); registration?.update().catch(()=>{}); }
+});
+render();
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{ if (reloadOnUpdate) location.reload(); });
+  navigator.serviceWorker.register('./sw.js').then(reg=>{
+    registration=reg;
+    if (reg.waiting) render();
+    reg.addEventListener('updatefound',()=>{
+      reg.installing?.addEventListener('statechange',()=>{ if (reg.waiting) render(); });
+    });
+  }).catch(()=>toast('オフライン起動の準備ができませんでした。HTTPSで開き直してください。'));
+}

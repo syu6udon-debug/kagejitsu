@@ -142,20 +142,20 @@ def verify_update(page, site, previous, url):
     submit(dialog, "読み込む")
     expect(dialog.get_by_label("教材・試験回",exact=True)).to_be_visible()
     submit(dialog, "入力へ")
-    dialog.get_by_label("記録方法").select_option("errors")
-    dialog.locator('[name="missed-0:0"]').check()
+    dialog.get_by_role("button",name="丸つけ後の詳細を表示").click()
+    dialog.locator('[name="missed"][value="0:0"]').check()
     field(dialog, "manual", 0)
     submit(dialog)
     expect(dialog).not_to_be_visible()
     old = state(page)
     raw = backup_bytes(page)
-    assert old["version"] == 2 and old["practices"][-1]["score"] == 0
-    assert old["practices"][-1]["paper"]["entry"] == "errors"
+    assert old["version"] == 3 and old["practices"][-1]["score"] == 0
+    assert old["practices"][-1]["paper"]["missed"] == ["0:0"]
     assert len(old["reviews"]) == 1
     page.evaluate("caches.open('release-unrelated')")
     old_caches = set(page.evaluate("caches.keys()"))
 
-    for path in STATIC:
+    for path in (*STATIC,"study-plan.mjs","study-plan-ui.mjs"):
         if (ROOT / path).is_dir():
             shutil.copytree(ROOT / path, site / path, dirs_exist_ok=True)
         else:
@@ -167,7 +167,7 @@ def verify_update(page, site, previous, url):
     assert backup_bytes(page) == raw
     caches = set(page.evaluate("caches.keys()"))
     assert "release-unrelated" in caches
-    assert old_caches - caches == {"kagejitsu-shell:v1.1.0"}
+    assert old_caches - caches == {"kagejitsu-shell:v1.2.0"}
     assert len(caches - old_caches) == 1
     page.get_by_role("button", name="編集", exact=True).click()
     expect(dialog.locator('[name="missed"][value="0:0"]')).to_be_checked()
@@ -176,11 +176,8 @@ def verify_update(page, site, previous, url):
     expect(dialog).not_to_be_visible()
     new = state(page)
     assert new["version"] == 3 and new["reviews"] == old["reviews"]
-    old_record = old["practices"][0]
-    del old_record["paper"]["entry"]
-    old_record["paper"]["selected"] = []
     assert new["practices"] == old["practices"]
-    print("PASS service-worker update: v1.1.0 to current, byte-identical storage until write, v2 migration preserved")
+    print("PASS service-worker update: v1.2.0 to v1.3.0, byte-identical storage until write, old v3 records preserved")
 
 
 def populate_history(page, path):
@@ -227,8 +224,8 @@ def verify_large(page, browser, device, url, temp):
         expect(dialog.get_by_label("教材・試験回",exact=True)).to_be_visible(timeout=15000)
 
     elapsed("Import 75 past rounds + 18 mock rounds", install_templates)
-    assert len(state(page)["practiceTemplates"]) == 79  # Includes the two original rounds.
-    assert dialog.get_by_label("教材・試験回",exact=True).locator("option").count() == 95
+    assert len(state(page)["practiceTemplates"]) == 79  # Includes the original sample material.
+    assert dialog.get_by_label("教材・試験回",exact=True).locator("option").count() == 96
     close(dialog)
 
     go(page, "library")
@@ -331,13 +328,18 @@ def verify_large(page, browser, device, url, temp):
     expect(dialog).not_to_be_visible()
     records = state(restored_page)["practices"]
     assert len(records) == 95 and records[-1]["score"] == 0
-    print("PASS full backup/restore to a fresh browser, then successful offline zero-point record")
+    go(restored_page,"review")
+    restored_page.get_by_role("button",name="自動計画を作成・見直す").click()
+    expect(dialog.get_by_role("heading",name="今日から7日後までの学習計画")).to_be_visible()
+    submit(dialog,"この計画を反映")
+    assert any(p.get("auto") for p in state(restored_page)["plans"])
+    print("PASS restored backup, offline zero-point record and offline planning with 96 registered rounds")
     fresh.close()
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--previous", default="4f179da", help="v1.1.0 Git revision for the service-worker check")
+    parser.add_argument("--previous", default="423495d", help="v1.2.0 Git revision for the service-worker check")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright:
         temp = Path(directory)

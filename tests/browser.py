@@ -410,6 +410,71 @@ def verify_paper(page, temp):
     page.context.set_offline(False)
 
 
+def verify_planner(page):
+    page.clock.set_fixed_time("2026-12-12T12:00:00Z")
+    page.goto(BASE)
+    page.wait_for_function("navigator.serviceWorker.controller !== null",polling=100)
+    dialog=page.locator("dialog")
+    go(page,"review")
+    page.get_by_role("button",name="学習時間・段階を設定").click()
+    field(dialog,"weekday6",0)
+    field(dialog,"start0","2026-01-01")
+    submit(dialog)
+    expect(dialog).not_to_be_visible()
+    page.get_by_role("button",name="学習計画を追加").click()
+    field(dialog,"title","架空の手動計画")
+    field(dialog,"minutes",20)
+    submit(dialog)
+
+    go(page,"practice")
+    page.get_by_role("button",name="演習テンプレートJSONを読み込む",exact=True).click()
+    dialog.get_by_label("JSONファイル").set_input_files(Path(__file__).parent.parent / "templates/practice-templates.json")
+    submit(dialog,"読み込む")
+    expect(dialog.get_by_label("教材・試験回",exact=True)).to_be_visible()
+    dialog.get_by_role("button",name="直前用の確保を切替").click()
+    expect(dialog.get_by_label("教材・試験回",exact=True).locator('option:checked')).to_contain_text("直前用に確保")
+    close(dialog)
+    go(page,"review")
+
+    def generate():
+        page.get_by_role("button",name="自動計画を作成・見直す").click()
+        expect(dialog.get_by_role("heading",name="今日から7日後までの学習計画")).to_be_visible()
+        assert dialog.locator("section").count()==8
+        assert dialog.evaluate("node => node.scrollWidth <= node.clientWidth + 1")
+        assert "運動方程式" not in dialog.inner_html()
+        submit(dialog,"この計画を反映")
+        expect(dialog).not_to_be_visible()
+
+    generate()
+    old=state(page)["plans"]
+    assert all(row["date"]!="2026-12-13" for row in old)
+    assert not any(row.get("auto",{}).get("run",{}).get("round")==1 for row in old)
+    generate()
+    assert state(page)["plans"]==old
+    attempt=next(row for row in old if row["date"]=="2026-12-12" and row.get("auto",{}).get("run"))
+    row=page.locator(".row").filter(has=page.get_by_role("heading",name=attempt["title"],exact=True))
+    row.get_by_role("button",name="時間を記録").click()
+    field(dialog,"minutes",20)
+    submit(dialog)
+    expect(dialog.get_by_role("heading",name="学習タイマー")).to_be_visible()
+    close(dialog)
+    assert state(page)["sessions"][-1]["planId"]==attempt["id"]
+
+    row.get_by_role("button",name="この回を記録").click()
+    expect(dialog.get_by_label("試行",exact=True)).to_have_value("first")
+    field(dialog,"manual",0)
+    submit(dialog)
+    assert next(p for p in state(page)["plans"] if p["id"]==attempt["id"])["done"]
+    page.context.set_offline(True)
+    page.reload()
+    generate()
+    new=state(page)["plans"]
+    assert any(p["title"]=="架空の手動計画" and p["minutes"]==20 for p in new)
+    assert next(p for p in new if p["id"]==attempt["id"])["done"]
+    assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+    page.context.set_offline(False)
+
+
 def main():
     with sync_playwright() as playwright, tempfile.TemporaryDirectory() as temp:
         browser = playwright.chromium.launch(
@@ -432,6 +497,11 @@ def main():
         paper.on("pageerror", lambda error: errors.append(str(error)))
         verify_paper(paper, Path(temp))
         print("PASS paper: v1 migration, spoiler control, combined results, section choices, analysis, review references, offline")
+        planner = browser.new_context(**playwright.devices["iPhone 13"]).new_page()
+        planner.set_default_timeout(7000)
+        planner.on("pageerror",lambda error: errors.append(str(error)))
+        verify_planner(planner)
+        print("PASS planner: mobile settings, reserved round, 8-day generation, idempotence, linked time, completion, offline")
         assert not errors, errors
 
 

@@ -1,8 +1,9 @@
 import { paperResult, paperUnitStats, selectedErrors, paperError, referenceSuggestions } from './paper.mjs';
 import {
   escape as e, today, daysUntil, EXAM_FIRST, EXAM_LAST, ordered, dueReviews, activeReviews,
-  pct, targetFor, latest, unitStats, proposals, conversion,
+  pct, targetFor, latest, unitStats, conversion,
 } from './core.mjs';
+import { dayLimit } from './study-plan.mjs';
 import { icon, btn, link, pageHead, sectionHead, empty, panel, pill, select, input, MODE, ATTEMPT, dec, compactDate, summaryDate } from './ui.mjs';
 
 export const pages = [
@@ -40,7 +41,12 @@ function metric(glyph, label, value, suffix, detail) {
     <p class="metric">${value}${suffix ? `<span>${suffix}</span>` : ''}</p><small>${detail}</small></article>`;
 }
 function planRow(row, full = false) {
-  return `<div class="row"><div><h3>${e(row.title)}</h3><small>${summaryDate(row.date)} · ${row.minutes} 分${row.reason ? ' · ' + e(row.reason) : ''}</small></div><div class="actions">
+  return `<div class="row"><div><h3>${e(row.title)}</h3><small>${summaryDate(row.date)} · ${row.minutes} 分${row.auto?' · 自動':''}${row.locked?' · 固定':''}</small>
+    ${row.reason ? `<p><small>${e(row.reason)}</small></p>` : ''}</div><div class="actions">
+    ${row.auto?.run && !row.done ? btn('この回を記録','plan-practice',row.id) : ''}
+    ${row.auto?.reviewIds ? btn('復習対象','plan-reviews',row.id) : ''}
+    ${row.auto?.bookId ? btn('参考書の目次','outline',row.auto.bookId) : ''}
+    ${btn('時間を記録','plan-time',row.id,'ghost')}
     ${btn(row.done ? '未完了に戻す' : '完了','toggle-plan',row.id,'ghost',row.done ? '' : 'check')}
     ${full ? btn('編集','plan',row.id) + btn('削除','delete-plan',row.id,'danger ghost') : ''}</div></div>`;
 }
@@ -66,7 +72,7 @@ export function home(state) {
     <small>${distance == null ? '試験日未設定' : distance < 0 ? '終了' : mode === 'common' ? '2027.01.16 – 17' : summaryDate(examDate)}</small></div></section>
     <div class="cards">
     ${metric('analytics','最新の演習',row?.score===null ? '未入力' : row ? dec(row.score) : '—',row ? '/ ' + dec(row.max) + (row.estimated ? '（推定）' : '') : '',row ? e(row.subject) : '記録なし')}
-    ${metric('clock','今日の学習時間',dec(minutes),'分',`設定した目安 ${state.settings.budget} 分`)}
+    ${metric('clock','今日の学習時間',dec(minutes),'分',`設定した目安 ${dayLimit(state.settings,date)} 分`)}
     ${metric('review','今日までの復習',next.length,'問',`今後 ${activeReviews(state,date).length - next.length} 問`)}
     ${metric('target','目標得点との差',gap == null ? '—' : gap <= 0 ? '達成' : dec(gap),gap > 0 ? 'ポイント' : '',gap == null ? '目標と成績を登録すると表示' : e(row.subject) + ' · 目標 ' + dec(target) + '%')}
     </div>
@@ -144,16 +150,14 @@ export function review(state) {
   const upcoming = activeReviews(state,date).filter(r=>r.due>date);
   const unmastered = state.reviews.filter(r=>['×','△'].includes(r.history.at(-1)?.result));
   const plans = [...state.plans].sort((a,b)=>a.date.localeCompare(b.date));
-  const suggested = proposals(state,date);
   return pageHead('REVIEW','復習・計画','今日やることと、次の復習を決める。') +
-    `<div class="actions">${btn('学習計画を追加','plan','','primary','plus')}${btn('復習問題を追加','review-edit','','','plus')}</div>
+    `<div class="actions">${btn('自動計画を作成・見直す','study-preview','','primary')}${btn('学習時間・段階を設定','study-settings')}${btn('学習計画を追加','plan','','','plus')}${btn('復習問題を追加','review-edit','','','plus')}</div>
     <div class="split section"><div>
     ${panel('今日までの復習',due.length ? due.map(r=>reviewRow(state,r)).join('') : empty('期限を迎えた復習はありません。','review'))}
     <div class="section">${panel('今後の復習',upcoming.length ? upcoming.map(r=>reviewRow(state,r,false)).join('') : empty('今後の予定はありません。','calendar'))}</div>
     <div class="section">${panel('未克服の問題',unmastered.length ? unmastered.map(r=>reviewRow(state,r,false)).join('') : empty('×・△の問題はありません。'))}</div>
     </div><div>
     ${panel('学習計画',plans.some(p=>!p.done) ? plans.filter(p=>!p.done).map(p=>planRow(p,true)).join('') : empty('未完了の計画はありません。','calendar'))}
-    <div class="section">${panel('学習の提案',suggested.length ? suggested.map((row,i)=>`<div class="row"><div><h3>${e(row.title)}</h3><small>${row.minutes} 分 · ${e(row.reason)}</small></div>${btn('追加','proposal',i)}</div>`).join('') : empty('使える学習時間や記録に応じて提案します。','target'))}</div>
     <div class="section">${panel('達成済み',plans.some(p=>p.done) ? plans.filter(p=>p.done).map(p=>planRow(p,true)).join('') : empty('達成した課題がここに表示されます。','check'))}</div></div></div>`;
 }
 function chart(values, label) {

@@ -40,8 +40,8 @@ function validChoices(groups, sections) {
 const run = r => fields(r, 'round additive sections choiceGroups') && integer(r.round, 1, 999) &&
   optional(r.additive, x => typeof x === 'boolean') && sections(r.sections) && validChoices(r.choiceGroups, r.sections);
 const source = s => fields(s, 'description status') && label(s.description, 500) && ['verified', 'unverified', 'fictional'].includes(s.status);
-const template = t => fields(t, 'id title publisher year subject type mode source runs') && code(t.id) && label(t.title, 150) &&
-  label(t.publisher) && integer(t.year, 1900, 2200) && label(t.subject) && TYPES.includes(t.type) &&
+const template = t => fields(t, 'id title publisher year subject type mode source runs curriculum') && code(t.id) && label(t.title, 150) &&
+  optional(t.curriculum, value=>['new','old','unknown'].includes(value)) && label(t.publisher) && integer(t.year, 1900, 2200) && label(t.subject) && TYPES.includes(t.type) &&
   ['common', 'secondary'].includes(t.mode) && source(t.source) && list(t.runs, run, 1, 50) && distinct(t.runs, r => r.round);
 const outlineSection = s => fields(s, 'id title unit pages problems') && code(s.id) && label(s.title) && optional(s.unit, label) &&
   optional(s.pages, range) && optional(s.problems, p => list(p, r => range(r) || label(r, 80), 1, 100));

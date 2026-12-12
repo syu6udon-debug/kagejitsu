@@ -1,6 +1,6 @@
 import {
   TYPES, today, id, defaultState, validateState, validateKey, markReview, expandNumbers,
-  proposals, grade, csv, timerElapsed, timerSeconds, escape as e,
+  grade, csv, timerElapsed, timerSeconds, escape as e,
 } from './core.mjs';
 import { pages, chrome, home, practice, library, books, filteredBooks, analytics, review, reportText } from './views.mjs';
 import {
@@ -11,6 +11,9 @@ import { btn, form } from './ui.mjs';
 import demo from './demo.mjs';
 import { importBatch, paperSnapshot, validatePaper, paperResult, selectedErrors, paperError } from './paper.mjs';
 import { paperTitle, paperPicker, paperOptions, paperForm, paperDetails, readPaperForm, outlineBody, referenceBody } from './paper-ui.mjs';
+
+import { WEEKDAYS, studyStages, studyPlan, runKey } from './study-plan.mjs';
+import { scheduleForm, studyPreview } from './study-plan-ui.mjs';
 
 const STORAGE_KEY = 'kagejitsu:state:v1';
 const main = document.querySelector('#main');
@@ -167,14 +170,22 @@ function batchModal(kind) {
     <label>JSONファイル<input name="file" type="file" accept=".json,application/json" required></label>`,
     {id:kind,submit:'読み込む'}));
 }
-function openPaper(template, paper, row) {
+function openPaper(template, paper, row, plan) {
   paperDraft = {
-    template, paper,
+    template, paper, plan,
     expanded: paper.confirmed || paper.missed.length > 0 || paper.scores.some(score => score !== null),
     scores: paper.scores.slice(), missed: new Set(paper.missed), confirmed: paper.confirmed,
   };
-  modal(row?'演習記録を編集':paperTitle(template,paper.round),paperForm(template,paper,row));
+  modal(row?'演習記録を編集':paperTitle(template,paper.round),paperForm(template,paper,row,plan));
   renderPaperDetails(dialog.querySelector('[data-form="paper"]'));
+}
+function openTemplate(key, plan) {
+  const [templateId,round] = key.split(':');
+  const template = find('practiceTemplates',templateId);
+  const run = template?.runs.find(r=>r.round===Number(round));
+  if (!run) throw Error('教材・試験回が見つかりません。テンプレートを確認してください。');
+  openPaper(template,{...paperSnapshot(template,run),selected:[],scores:run.sections.map(()=>null),
+    missed:[],confirmed:false,manualScore:null},undefined,plan);
 }
 function renderPaperDetails(target) {
   const draft = paperDraft;
@@ -239,6 +250,7 @@ const actions = {
   'outline-import':()=>batchModal('reference-books'),
   outline:k=>{
     const book=find('books',k);
+    if (!book?.outline) throw Error('参考書の目次が見つかりません。');
     modal(book.title,outlineBody(book));
   },
   book:k=>modal(k?'教材を編集':'教材を登録',bookForm(state,find('books',k))),
@@ -254,9 +266,31 @@ const actions = {
   university:k=>modal(k?'志望校を編集':'志望校を追加',universityForm(find('universities',k))),
   targets:()=>modal('科目別の目標得点率',targetsForm(state)),
   'toggle-plan':k=>change(next=>{ const p=next.plans.find(r=>r.id===k); p.done=!p.done; }),
-  proposal:k=>{
-    const proposal=proposals(state)[Number(k)];
-    if (proposal) modal('提案から計画を作成',planForm(proposal));
+  'reserve-run':()=>{
+    const key=dialog.querySelector('[name="run"]')?.value;
+    if (!key) return;
+    const reserved = new Set(state.settings.reservedRuns ?? []);
+    const removed = reserved.delete(key);
+    if (!removed) reserved.add(key);
+    change(next=>{ next.settings.reservedRuns=[...reserved]; });
+    modal('テンプレートから記録',paperPicker(state,key));
+    toast(removed?'直前用の確保を解除しました。':'本番直前用に確保しました。');
+  },
+  'study-settings':()=>modal('学習時間と段階の設定',scheduleForm(state)),
+  'study-preview':()=>modal('今日から7日後までの学習計画',studyPreview(state)),
+  'plan-practice':key=>{
+    const plan=find('plans',key);
+    const {templateId,round}=plan.auto.run;
+    openTemplate(runKey(templateId,round),plan);
+  },
+  'plan-reviews':key=>{
+    const related=find('plans',key).auto.reviewIds.map(id=>find('reviews',id)).filter(Boolean);
+    modal('計画の復習対象',related.length ? related.map(row=>`<div class="row"><span>${e(row.title)} · ${e(row.number)}</span>${btn('詳細','review-edit',row.id)}</div>`).join('') :
+      '<p class="muted">登録済みの復習対象はありません。</p>');
+  },
+  'plan-time':key=>{
+    const plan=find('plans',key);
+    modal('計画の学習時間を記録',sessionForm(state,{date:plan.date,subject:plan.auto?.subject,planId:key}));
   },
   'book-mark':(k,data)=>{
     const book=find('books',k);
@@ -356,16 +390,26 @@ const submissions = {
       toast(`${values.length} 件の教材を読み込みました。`);
     } else finish(`${values.length} 件の目次を読み込みました。`);
   },
-  'paper-open':data=>{
-    const [key,round]=data.get('run').split(':');
-    const template=find('practiceTemplates',key);
-    const run=template?.runs.find(r=>r.round===Number(round));
-    if (!run) throw Error('教材と試験回を選び直してください。');
-    openPaper(template,{...paperSnapshot(template,run),selected:[],scores:run.sections.map(()=>null),
-      missed:[],confirmed:false,manualScore:null});
+  'study-settings':data=>{
+    change(next=>{
+      next.settings.weeklyMinutes=WEEKDAYS.map((_,i)=>number(data,'weekday'+i));
+      next.settings.stages=studyStages(state).map((_,i)=>({start:data.get('start'+i),focus:data.get('focus'+i)}));
+    });
+    finish('学習時間と段階を保存しました。');
   },
+  'study-apply':()=>{
+    const {kept,replaced,days}=studyPlan(state,today());
+    const previous = new Map(replaced.map(row=>{
+      const {id,done,...draft}=row;
+      return [JSON.stringify(draft),id];
+    }));
+    const generated = days.flatMap(day=>day.rows).map(row=>({...row,id:previous.get(JSON.stringify(row))??id(),done:false}));
+    change(next=>{ next.plans=[...kept,...generated]; });
+    finish(`自動予定 ${generated.length} 件を反映しました。`);
+  },
+  'paper-open':data=>openTemplate(data.get('run')),
   paper:(data,k)=>{
-    const {template,paper:snapshot}=paperDraft;
+    const {template,paper:snapshot,plan}=paperDraft;
     const paper=validatePaper(readPaperForm(data,snapshot));
     const {score,max,conflictingConfirmation}=paperResult(paper);
     if (conflictingConfirmation) throw Error('失点がある場合は誤答を選ぶか、全問の丸つけ完了のチェックを外してください。');
@@ -376,7 +420,11 @@ const submissions = {
       mode:template.mode, type:template.type, title:paperTitle(template,paper.round), subject:template.subject, year:String(template.year),
       ...find('practices',k), ...strings(data,'date attempt'), score,max,paper,
     });
-    change(next=>savePractice(next,row)); finish(score===null?'得点未入力で保存しました。':'保存しました。');
+    change(next=>{
+      savePractice(next,row);
+      if (plan) next.plans.find(item=>item.id===plan.id).done=true;
+    });
+    finish(score===null?'得点未入力で保存しました。':'保存しました。');
   },
   practice:(data,k)=>{
     const values=strings(data,'date mode type subject title year attempt unit cause note wrong university department method ability stage essay');
@@ -411,7 +459,9 @@ const submissions = {
     change(next=>upsert(next.reviews,row)); finish();
   },
   plan:(data,k)=>{
-    const row={id:k||id(),...strings(data,'date title reason'),minutes:number(data,'minutes'),done:find('plans',k)?.done??false};
+    const old=find('plans',k);
+    const row={...old,id:k||id(),...strings(data,'date title reason'),minutes:number(data,'minutes'),
+      done:old?.done??false,locked:data.has('locked')};
     change(next=>upsert(next.plans,row)); finish();
   },
   university:(data,k)=>{
@@ -476,6 +526,9 @@ const submissions = {
   },
   session:(data,k)=>{
     const row={id:k||id(),...strings(data,'subject date'),minutes:number(data,'minutes')};
+    const planId=data.get('planId');
+    if (planId && find('plans',planId)?.date!==row.date) throw Error('学習日と同じ日の計画を選んでください。');
+    if (planId) row.planId=planId;
     change(next=>{
       upsert(next.sessions,row);
       if (data.has('finish')) next.timer=null;

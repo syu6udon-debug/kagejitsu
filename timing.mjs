@@ -82,12 +82,16 @@ export function durationModel(state,date) {
     const explain=estimate(subject,'explain',Math.floor(extra/2));
     const totalKey=attempt+'Total';
     const parts=[solve,'mark','explain'].some(name=>medians.has(key(subject,name)));
+    const limit=attempt==='first' ? minutes : 0;
+    const heading=limit ? `本番形式 ${limit} 分（科目設定）／` : '';
     if (!parts && medians.has(key(subject,totalKey))) {
-      const total=Math.max(minutes+5,estimate(subject,totalKey,minutes+extra));
-      return {total,reason:'演習・自己採点・解説確認の合計 '+total+' 分（実績から。内訳未確認）'};
+      const predicted=estimate(subject,totalKey,minutes+extra);
+      const total=Math.max((limit||minutes)+5,predicted);
+      return {total,reason:heading+'演習・自己採点・解説確認の合計 '+predicted+' 分（実績から。内訳未確認）'};
     }
-    const total=exam+mark+explain;
-    return {total,reason:'演習 '+exam+' 分＋自己採点・解説確認 '+(mark+explain)+' 分'+(parts?'（実績を反映）':'')};
+    const total=Math.max(limit,exam)+mark+explain;
+    const solving=parts && medians.has(key(subject,solve)) ? '解答時間の予測 ' : '演習 ';
+    return {total,reason:heading+solving+exam+' 分＋自己採点・解説確認 '+(mark+explain)+' 分'+(parts?'（実績を反映）':'')};
   }
   return {estimate,paper};
 }

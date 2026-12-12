@@ -1,3 +1,4 @@
+import { bookTarget } from './study-material.mjs';
 import { learningEvidence } from './adaptive.mjs';
 import { nextAction } from './focus-ui.mjs';
 import { paperResult, paperUnitStats, selectedErrors, paperError, referenceSuggestions } from './paper.mjs';
@@ -5,7 +6,7 @@ import {
   escape as e, today, daysUntil, EXAM_FIRST, EXAM_LAST, ordered, dueReviews, activeReviews,
   pct, targetFor, latest, unitStats, conversion, hasComparableScore,
 } from './core.mjs';
-import { dayLimit, CURRICULUM } from './study-plan.mjs';
+import { dayLimit, CURRICULUM, startedIds, expiredPlan } from './study-plan.mjs';
 import { icon, btn, link, pageHead, sectionHead, empty, panel, pill, select, input, MODE, ATTEMPT, dec, compactDate, summaryDate } from './ui.mjs';
 
 export const pages = [
@@ -46,7 +47,10 @@ function metric(glyph, label, value, suffix, detail) {
     <p class="metric">${value}${suffix ? `<span>${suffix}</span>` : ''}</p><small>${detail}</small></article>`;
 }
 function planRow(state, row, full = false) {
+  const target=row.auto?.kind==='short'?bookTarget(state,row.auto):'';
+
   return `<div class="row"><div><h3>${e(row.title)}</h3><small>${summaryDate(row.date)} · ${row.minutes} 分${row.auto?' · 自動':''}${row.locked?' · 固定':''}</small>
+    ${target ? `<p><small>${e(target)}</small></p>` : ''}
     ${row.reason ? `<details><summary>計画の理由</summary><small>${e(row.reason)}</small></details>` : ''}</div><div class="actions">
     ${row.auto?.run && !row.done ? btn('この回を記録','plan-practice',row.id) : ''}
     ${row.deferredOn===today() && !row.done ? btn('後回しを解除して開始','focus-start',row.id) : ''}
@@ -162,6 +166,9 @@ export function review(state) {
   const upcoming = activeReviews(state,date).filter(r=>r.due>date);
   const unmastered = state.reviews.filter(r=>['×','△'].includes(r.history.at(-1)?.result));
   const plans = [...state.plans].sort((a,b)=>a.date.localeCompare(b.date));
+  const started=startedIds(state);
+  const expired=plans.filter(p=>expiredPlan(p,date,started));
+  const open=plans.filter(p=>!p.done && !expiredPlan(p,date,started));
   return pageHead('REVIEW','復習・計画','今日やることと、次の復習を決める。') +
     `<div class="actions">${btn('自動計画を作成・見直す','study-preview','','primary')}${btn('学習時間・段階を設定','study-settings')}${btn('学習計画を追加','plan','','','plus')}${btn('復習問題を追加','review-edit','','','plus')}</div>
     <div class="split section"><div>
@@ -169,7 +176,10 @@ export function review(state) {
     <div class="section">${panel('今後の復習',upcoming.length ? upcoming.map(r=>reviewRow(state,r,false)).join('') : empty('今後の予定はありません。','calendar'))}</div>
     <div class="section">${panel('未克服の問題',unmastered.length ? unmastered.map(r=>reviewRow(state,r,false)).join('') : empty('×・△の問題はありません。'))}</div>
     </div><div>
-    ${panel('学習計画',plans.some(p=>!p.done) ? plans.filter(p=>!p.done).map(p=>planRow(state,p,true)).join('') : empty('未完了の計画はありません。','calendar'))}
+    ${panel('学習計画',open.length ? open.map(p=>planRow(state,p,true)).join('') : empty('未完了の計画はありません。','calendar'))}
+    ${expired.length ? `<details class="panel section"><summary>過去の未実施予定（${expired.length}件）</summary>
+      ${expired.map(p=>`<div class="row"><div><strong>${e(p.title)}</strong><p><small>${summaryDate(p.date)} · 未実施</small></p></div>
+      ${btn('削除','delete-plan',p.id,'danger ghost')}</div>`).join('')}</details>` : ''}
     <div class="section">${panel('達成済み',plans.some(p=>p.done) ? plans.filter(p=>p.done).map(p=>planRow(state,p,true)).join('') : empty('達成した課題がここに表示されます。','check'))}</div></div></div>`;
 }
 function chart(values, label) {

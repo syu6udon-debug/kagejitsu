@@ -178,6 +178,8 @@ function planMetadata(value) {
   return object(value) && ['practice','short','review','reinforce'].includes(value.kind) &&
     (value.subject===undefined || name(value.subject)) &&
     (value.bookId===undefined || name(value.bookId)) && (value.sectionId===undefined || name(value.sectionId)) && (value.unit===undefined || name(value.unit)) &&
+    (value.problem===undefined || (name(value.problem) && value.problem.length<=80 && value.kind==='short' && name(value.bookId))) &&
+    (value.examMinutes===undefined || (int(value.examMinutes,1,600) && value.run?.attempt==='first')) &&
     (value.reviewIds===undefined || arr(value.reviewIds, name, 5) && unique(value.reviewIds, x=>x)) &&
     (value.run===undefined || object(value.run) && name(value.run.templateId) && int(value.run.round,1,999) &&
       ['first','redo'].includes(value.run.attempt));
@@ -201,6 +203,8 @@ export function validateState(data) {
     s.subjects.length && unique(s.subjects, row => row.name), '設定');
   check(s.focusLimit===undefined || (object(s.focusLimit)&&date(s.focusLimit.date)&&int(s.focusLimit.minutes,0,720)), '今日の学習時間');
   check(s.focusAuto===undefined || typeof s.focusAuto==='boolean', '当日の自動計画設定');
+  check(data.focusForecast===undefined || (object(data.focusForecast) && date(data.focusForecast.date) &&
+    typeof data.focusForecast.basis==='string' && /^[0-9a-f]{16}$/.test(data.focusForecast.basis)), '事前の学習計画');
   check(data.focusDay===undefined || date(data.focusDay), '当日の計画生成日');
   check(s.weeklyMinutes===undefined || (arr(s.weeklyMinutes,n=>int(n,0,720),7) && s.weeklyMinutes.length===7), '曜日別の学習時間');
   check(s.stages===undefined || (arr(s.stages,r=>object(r) && date(r.start) && Object.hasOwn(FOCUS,r.focus),4) &&

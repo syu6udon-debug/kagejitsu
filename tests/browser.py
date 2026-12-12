@@ -1,6 +1,7 @@
 """End-to-end tests against a running server. See README.md for commands."""
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -661,6 +662,120 @@ def verify_adaptive(page):
     assert len(state(page)["plans"])==2
 
 
+def verify_stabilization(page, temp):
+    page.clock.install(time="2026-12-11T14:50:00Z")
+    page.goto(BASE)
+    page.wait_for_function("navigator.serviceWorker.controller !== null",polling=100)
+    page.evaluate("""async key=>{
+        const {defaultState}=await import('./core.mjs');
+        const s=defaultState();
+        const date='2026-12-12';
+        s.settings.subjects=s.settings.subjects.filter(x=>x.name==='物理');
+        s.settings.weeklyMinutes=[120,120,120,120,120,120,120];
+        const [t]=(await (await fetch('./templates/practice-templates.json')).json()).templates;
+        s.practiceTemplates=[t];
+        const [outline]=(await (await fetch('./templates/reference-books.json')).json()).books;
+        s.books=[{id:'ref',subject:'物理',title:outline.title,outline,edition:'',unit:'',pages:'',numbers:[],linked:''}];
+        s.focusDay='2026-12-11';
+        s.plans=[{id:'old',date:'2026-12-11',title:'前日の架空演習',reason:'',minutes:72,done:false,
+          auto:{kind:'practice',subject:'物理',run:{templateId:t.id,round:1,attempt:'first'}}},
+          {id:'today',date,title:'翌日の架空演習',reason:'',minutes:72,done:false,
+          auto:{kind:'practice',subject:'物理',run:{templateId:t.id,round:2,attempt:'first'}}},
+          {id:'future',date:'2026-12-13',title:'翌々日の架空演習',reason:'',minutes:72,done:false,
+          auto:{kind:'practice',subject:'物理',run:{templateId:t.id,round:3,attempt:'first'}}}];
+        s.sessions=[0,1,2].map(i=>({id:'solve'+i,date:'2026-12-10',minutes:25,subject:'物理',activity:'solve'}));
+        localStorage.setItem(key,JSON.stringify(s));
+    }""",KEY)
+    page.reload()
+    dialog=page.locator("dialog")
+    go(page,"practice")
+    page.get_by_role("button",name="テンプレートから記録").click()
+    dialog.get_by_label("教材・試験回",exact=True).select_option("fictional-physics-2026:2")
+    submit(dialog,"入力へ")
+    field(dialog,"manual",0)
+    submit(dialog)
+    expect(dialog).not_to_be_visible()
+    before=state(page)
+    assert before["practices"][-1]["score"]==0
+    page.context.set_offline(True)
+    go(page,"home")
+    page.clock.set_system_time("2026-12-11T15:00:00Z")
+    page.reload()
+    card=page.locator("#next-action")
+    expect(card).to_contain_text("第1回")
+    expect(card).to_contain_text("制限 60分")
+    refreshed=state(page)
+    assert refreshed["focusDay"]=="2026-12-12"
+    assert refreshed["plans"][:2]==[before["plans"][0],before["plans"][2]]
+    assert refreshed["practices"]==before["practices"]
+    assert refreshed["sessions"]==before["sessions"]
+    assert "等加速度運動" not in page.locator("#main").inner_html()
+    page.reload()
+    assert state(page)==refreshed
+    card.get_by_role("button",name="学習開始",exact=True).click()
+    dialog.get_by_role("button",name="試験タイマーを開始（60分）",exact=True).click()
+    assert state(page)["timer"]["limit"]==3600000
+    page.clock.fast_forward(46*60*1000)
+    expect(dialog.get_by_label("残り時間")).to_have_text(re.compile(r"^00:(13|14):\d\d$"))
+    assert dialog.locator("#focus-time-up").is_hidden()
+    page.reload()
+    card.get_by_role("button",name="学習を再開").click()
+    expect(dialog.get_by_label("残り時間")).to_be_visible()
+    page.clock.fast_forward(15*60*1000)
+    expect(dialog.locator("#focus-time-up")).to_be_visible()
+    assert dialog.locator('[data-action="focus-clock"]').is_disabled()
+    dialog.get_by_role("button",name="自己採点・結果を記録").click()
+    field(dialog,"manual",0)
+    submit(dialog)
+    expect(dialog.get_by_text("本日の計画完了",exact=True)).to_be_visible()
+    assert state(page)["sessions"][-1]["minutes"]==60
+    close(dialog)
+    go(page,"review")
+    expired=page.locator("details").filter(has_text="過去の未実施予定")
+    expired.locator("summary").click()
+    expect(expired).to_contain_text("前日の架空演習")
+    assert not state(page)["plans"][0]["done"]
+
+    def settings():
+        page.locator("#topbar").get_by_role("button",name="設定").click()
+        return dialog.locator("#backup-operation-status")
+
+    status=settings()
+    expect(status).to_contain_text("未記録")
+    with page.expect_download() as exported:
+        dialog.get_by_role("button",name="JSONを保存",exact=True).click()
+    backup=temp/"stabilization-fictional.json"
+    exported.value.save_as(backup)
+    expect(status).to_contain_text("最終出力操作")
+    expect(status).to_contain_text("保存先でJSONファイルを確認")
+    saved=state(page)
+    assert json.loads(backup.read_text())==saved
+    dialog.get_by_role("button",name="JSONを復元",exact=True).click()
+    dialog.get_by_label("JSONファイル").set_input_files(backup)
+    page.once("dialog",lambda prompt:prompt.accept())
+    submit(dialog,"内容を確認して復元")
+    expect(dialog).not_to_be_visible()
+    assert state(page)==saved
+    page.clock.set_system_time("2026-12-19T16:00:00Z")
+    page.reload()
+    expect(settings()).to_contain_text("7日以上")
+    close(dialog)
+    go(page,"home")
+    page.get_by_role("button",name="今日の残りを調整",exact=True).click()
+    field(dialog,"limit",25)
+    submit(dialog,"変更案を見る")
+    submit(dialog,"変更を反映")
+    expect(card).to_contain_text("第1節 運動の法則")
+    expect(card).to_contain_text("p. 12–19")
+    expect(card).to_contain_text("問題 1")
+    fresh=state(page)
+    card.get_by_role("button",name="学習開始",exact=True).click()
+    expect(dialog.get_by_text("第1節 運動の法則",exact=False)).to_be_visible()
+    submit(dialog,"この課題を完了")
+    assert state(page)["books"]==fresh["books"]
+    assert state(page)["reviews"]==fresh["reviews"]
+
+
 def main():
     with sync_playwright() as playwright, tempfile.TemporaryDirectory() as temp:
         browser = playwright.chromium.launch(
@@ -702,6 +817,11 @@ def main():
         adaptive.on("pageerror",lambda error: errors.append(str(error)))
         verify_adaptive(adaptive)
         print("PASS adaptive: offline multi-paper day, optional evidence, reference preference, activity tag and completion")
+        stabilization=browser.new_context(**playwright.devices["iPhone SE"]).new_page()
+        stabilization.set_default_timeout(7000)
+        stabilization.on("pageerror",lambda error: errors.append(str(error)))
+        verify_stabilization(stabilization,Path(temp))
+        print("PASS stabilization: offline JST adaptation, future plans retained, timed first attempt, short reference task, backup timestamp")
         assert not errors, errors
 
 

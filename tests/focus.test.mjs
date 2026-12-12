@@ -70,3 +70,28 @@ test('one linked time entry replaces a stopped timer; completed planned time and
   assert.deepEqual(timeBudget(state,state.plans,date),{limit:120,actual:2,reserved:0,available:118});
   validateState(state);
 });
+
+test('carry over linked work on the first day only and keep rest days free',()=>{
+  const state=defaultState();
+  state.settings.budget=35;
+  state.plans=[plan('past',{date:'2026-12-11',minutes:30})];
+  state.sessions=[{id:'s',planId:'past',date:'2026-12-11',subject:'物理',minutes:5}];
+  const restored=validateState(JSON.parse(JSON.stringify(state)));
+  assert.equal(nextFocus(restored,date).id,'past');
+  const days=studyPlan(restored,date).days;
+  assert.equal(days[0].available,10);
+  assert.equal(days[1].available,35);
+  restored.settings.budget=0;
+  assert.equal(nextFocus(restored,date),null);
+  assert.equal(studyPlan(restored,date).days[0].rows.length,0);
+});
+
+test('regenerating eight days after completion leaves today alone; unlogged work consumes its slot',()=>{
+  const state=defaultState();
+  state.plans=[plan('done',{done:true,minutes:115})];
+  assert.deepEqual(studyPlan(state,date).days[0].rows,[]);
+  state.plans.push(plan('extra'));
+  assert.equal(nextFocus(state,date),null);
+  state.sessions=[{id:'s',date,minutes:5,planId:'done',subject:'物理'}];
+  assert.equal(nextFocus(state,date).id,'extra');
+});

@@ -148,7 +148,7 @@ export function timerForm(state, exam=false) {
 }
 export function sessionForm(state,r={}) {
   const date = r.date ?? today();
-  const plans = state.plans.filter(plan=>plan.date===date);
+  const plans = state.plans.filter(plan=>plan.date===date || plan.id===r.planId);
   return form('session',subjectInput(state,r.subject)+grid(input('学習日','date',date,'date','required'),
     input('学習時間（分）','minutes',r.minutes,'number','required min="0.01" max="1440" step="any"'))+
     (plans.length ? select('同じ日の学習計画（任意）','planId',[['','関連なし'],...plans.map(p=>[p.id,p.title])],r.planId??'') : ''),

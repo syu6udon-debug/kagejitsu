@@ -23,7 +23,13 @@ export function studyStages(state) {
 }
 
 const total = rows => rows.reduce((sum,row)=>sum+row.minutes,0);
-export function timeBudget(state, plans, date) {
+export function startedIds(state) {
+  const ids=new Set(state.plans.filter(p=>p.startedAt!==undefined).map(p=>p.id));
+  for (const row of [...state.sessions,...state.practices,state.timer]) if (row?.planId) ids.add(row.planId);
+  for (const row of state.reviews) for (const mark of row.history) if (mark.planId) ids.add(mark.planId);
+  return ids;
+}
+export function timeBudget(state, plans, date, carry=true) {
   const sessions = state.sessions.filter(row=>row.date===date);
   const credited = new Map();
   for (const session of sessions) {
@@ -34,8 +40,15 @@ export function timeBudget(state, plans, date) {
     const minutes = credited.get(row.id);
     return sum + (row.done && minutes !== undefined ? 0 : Math.max(0,row.minutes-(minutes ?? 0)));
   },0);
+  let carried=0;
+  if (carry && plans.length) {
+    const active=startedIds(state);
+    for (const p of plans) if (p.date<date && !p.done && active.has(p.id)) {
+      carried+=Math.max(0,p.minutes-total(state.sessions.filter(s=>s.planId===p.id && s.date<=date)));
+    }
+  }
   const limit = dayLimit(state.settings,date);
-  return {limit, actual, reserved, available:Math.max(0,Math.floor(limit-actual-reserved+1e-8))};
+  return {limit, actual, reserved:reserved+carried, available:Math.max(0,Math.floor(limit-actual-reserved-carried+1e-8))};
 }
 
 function evidence(state, date) {
@@ -117,7 +130,7 @@ function explain(item) {
   ].filter(Boolean).join('・') || '科目を偏らせずに演習';
 }
 
-function buildPlan(state, start, count, kept) {
+function buildPlan(state, start, count, kept, revising=false) {
   const mode = state.settings.mode;
   const exam = examDate(state);
   const stages = studyStages(state);
@@ -158,10 +171,11 @@ function buildPlan(state, start, count, kept) {
     const date = addDays(start,index);
     const focus = stages.findLast(stage=>stage.start<=date)?.focus ?? 'survey';
     const days = exam ? daysUntil(exam,date) : null;
-    const budget = timeBudget(state,kept,date);
+    const budget = timeBudget(state,kept,date,index===0);
     const day = {date, focus, days, ...budget, rows:[]};
     let remaining = budget.available;
-    if (days!==null && days<=0) return day;
+    const existing=state.plans.filter(p=>p.date===date);
+    if ((days!==null && days<=0) || (!revising && existing.length && existing.every(p=>p.done))) return day;
     const existingTitles = new Set(kept.filter(row=>row.date===date).map(row=>row.title));
     const add = (title, reason, minutes, auto)=>{
       if (minutes<5 || minutes>remaining || existingTitles.has(title)) return false;
@@ -250,14 +264,14 @@ function buildPlan(state, start, count, kept) {
 
 export function studyPlan(state, start = today()) {
   const end = addDays(start,7);
-  const started = new Set(state.sessions.map(row=>row.planId));
-  const replaced = state.plans.filter(row=>row.auto && !row.done && !row.locked && row.startedAt===undefined && row.deferredOn!==start && !started.has(row.id) && state.timer?.planId!==row.id && row.date>=start && row.date<=end);
+  const started = startedIds(state);
+  const replaced = state.plans.filter(row=>row.auto && !row.done && !row.locked && row.deferredOn!==start && !started.has(row.id) && row.date>=start && row.date<=end);
   const ids = new Set(replaced.map(row=>row.id));
   const kept = state.plans.filter(row=>!ids.has(row.id));
   const days = buildPlan(state,start,8,kept);
   return { kept, replaced, days };
 }
 
-export function proposalsForDay(state, date) {
-  return buildPlan(state,date,1,state.plans)[0].rows;
+export function proposalsForDay(state, date, revising=false) {
+  return buildPlan(state,date,1,state.plans,revising)[0].rows;
 }

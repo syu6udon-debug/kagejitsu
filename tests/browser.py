@@ -465,6 +465,7 @@ def verify_planner(page):
     field(dialog,"manual",0)
     submit(dialog)
     assert next(p for p in state(page)["plans"] if p["id"]==attempt["id"])["done"]
+    assert state(page)["practices"][-1]["planId"]==attempt["id"]
     page.context.set_offline(True)
     page.reload()
     generate()
@@ -510,6 +511,18 @@ def verify_focus(page):
     page.clock.fast_forward(120000)
     page.context.set_offline(True)
     page.reload()
+    # Restore an in-progress timer into the running offline app and redraw the dashboard.
+    snapshot=state(page)
+    go(page,"review")
+    page.locator("#topbar").get_by_role("button",name="設定").click()
+    dialog.get_by_role("button",name="JSONを復元").click()
+    dialog.get_by_label("JSONファイル").set_input_files({
+        "name":"fictional.json", "mimeType":"application/json", "buffer":json.dumps(snapshot).encode()})
+    page.once("dialog",lambda prompt:prompt.accept())
+    submit(dialog,"内容を確認して復元")
+    expect(dialog).not_to_be_visible()
+    go(page,"home")
+    assert state(page)==snapshot
     card.get_by_role("button",name="学習を再開",exact=True).click()
     dialog.get_by_role("button",name="○",exact=True).click()
     assert len(state(page)["reviews"][0]["history"])==2

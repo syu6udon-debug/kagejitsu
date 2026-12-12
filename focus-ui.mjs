@@ -93,6 +93,6 @@ export function focusSummary(state, plan, minutes) {
     <p>今日 ${finished} / ${plans.length} 件完了 · 学習実績 ${dec(total)} 分</p>
     ${next?`<p>次の課題　<strong>${e(next.title)}</strong></p>`:finished===plans.length && finished?'<p><strong>本日の計画完了</strong></p>':
       `<p>次に開始できる課題はありません${remainingForToday(state,day)===0?'（学習枠を消化済み）':''}。</p>`}
-    <div class="actions">${next?btn('次の学習へ','focus-start',next.id,'primary')+btn('次を後回し','focus-defer',next.id,'ghost'):btn('残りを調整','focus-revise','','ghost')}
+    <div class="actions">${next?btn('次の学習へ','focus-start',next.id,'primary')+btn('次を後回し','focus-defer',next.id,'ghost'):finished===plans.length?'':btn('残りを調整','focus-revise','','ghost')}
     ${btn('休憩・終了','close', '', 'ghost')}</div></div>`;
 }

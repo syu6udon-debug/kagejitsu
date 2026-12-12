@@ -586,7 +586,7 @@ const submissions = {
     const key=data.get('focusPlan');
     const minutes=focusMinutes(data,key);
     const row=blankPractice({
-      ...(key && {planId:key}),
+      ...(plan && {planId:plan.id}),
       mode:template.mode, type:template.type, title:paperTitle(template,paper.round), subject:template.subject, year:String(template.year),
       ...find('practices',k), ...strings(data,'date attempt'), score,max,paper,
     });
@@ -707,7 +707,7 @@ const submissions = {
   session:(data,k)=>{
     const row={id:k||id(),...strings(data,'subject date'),minutes:number(data,'minutes')};
     const planId=data.get('planId');
-    if (planId && find('plans',planId)?.date!==row.date) throw Error('学習日と同じ日の計画を選んでください。');
+    if (planId && find('plans',planId)?.date!==row.date && find('sessions',k)?.planId!==planId) throw Error('学習日と同じ日の計画を選んでください。');
     if (planId) row.planId=planId;
     change(next=>{
       upsert(next.sessions,row);

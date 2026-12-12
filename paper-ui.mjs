@@ -30,7 +30,7 @@ const scoreInput = (label, name, value, max, attrs = '') =>
 const marks = (label, name, value, checked) =>
   `<label class="check"><input type="checkbox" name="${name}" value="${e(value)}"${checked?' checked':''}>${e(label)}</label>`;
 export function paperForm(template, paper, row, plan) {
-  return form('paper', `<p class="muted">${e(template.subject)}${row?' · '+e(row.title):''}</p>` +
+  return form('paper', `<p class="muted">${e(template.subject)}${row?' · '+e(row.title):''}</p>${row?'<p><small>記録時の試験回の構成・配点で表示します。</small></p>':plan?'<p><small>この試験回の最新の登録内容で記録します。</small></p>':''}` +
     grid(input('演習日','date',row?.date??today(),'date','required'),select('試行','attempt',Object.entries(ATTEMPT),row?.attempt??plan?.auto?.run?.attempt??'first')) +
     (paper.choiceGroups ?? []).map((group,i) => `<fieldset class="paper-fields"><legend>選択問題 ${i+1}（${group.count}問を選択）</legend>
       <div class="actions">${group.sections.map(number=>marks('大問 '+number,'choice',number,paper.selected.includes(number))).join('')}</div></fieldset>`).join('') +
@@ -48,7 +48,7 @@ export function paperDetails(template, paper, result, draft) {
     '<fieldset class="fields paper-fields"><legend>大問別得点・誤答</legend><p><small>紙で確定した大問別の点を入力できます。未解答・部分点を含め、正解以外を選んでください。</small></p>' +
     indices.map(i => {
       const s = sections[i];
-      return `<section class="paper-section"><h3>大問 ${e(s.number)} · ${e(s.field)}</h3>
+      return `<section class="paper-section"><h3>大問 ${e(s.number)} · ${e(s.field??'分野未入力')}</h3>
       ${scoreInput(`大問 ${s.number} の得点（${dec(s.points)}点満点）`,'section'+i,draft.scores[i],s.points,'data-section-score="'+i+'"')}
       ${errorOptions(s).map((q,j)=>{
         const key=errorKey(i,j);
@@ -56,7 +56,7 @@ export function paperDetails(template, paper, result, draft) {
         return marks(label,'missed',key,draft.missed.has(key));
       }).join('')}</section>`;
     }).join('') +
-    check('全問の丸つけ完了（チェックしていない小問は正解）','confirmed',draft.confirmed) +
+    check('全問の丸つけ完了（チェックしていない登録項目は正解）','confirmed',draft.confirmed) +
     (eligible ? '' : '<p><small>誤答だけでは失点を確定できません。得点は紙で確定した値を入力してください。</small></p>') +
     '</fieldset>';
 }

@@ -1,7 +1,7 @@
 import { paperResult, paperUnitStats, selectedErrors, paperError, referenceSuggestions } from './paper.mjs';
 import {
   escape as e, today, daysUntil, EXAM_FIRST, EXAM_LAST, ordered, dueReviews, activeReviews,
-  pct, targetFor, latest, unitStats, conversion,
+  pct, targetFor, latest, unitStats, conversion, hasComparableScore,
 } from './core.mjs';
 import { dayLimit } from './study-plan.mjs';
 import { icon, btn, link, pageHead, sectionHead, empty, panel, pill, select, input, MODE, ATTEMPT, dec, compactDate, summaryDate } from './ui.mjs';
@@ -28,12 +28,15 @@ function practiceRow(row, actions = false) {
       row.wrong || row.details.filter(d=>d.score<d.max).map(d=>d.number).join('、');
     if (missed) detail = '誤答・部分点 ' + missed +
       (row.paper?.missed.length > 5 ? ` ほか ${row.paper.missed.length-5} 問` : '');
-    else if (row.paper) detail = row.paper.confirmed && !paperResult(row.paper).conflictingConfirmation
-      ? '全問正解（丸つけ確認済み）' : '誤答未確認';
+    else if (row.paper) {
+      const result=paperResult(row.paper);
+      detail = row.paper.confirmed && !result.conflictingConfirmation
+        ? (result.useInferred ? '全問正解（丸つけ確認済み）' : '登録項目に誤答の選択なし') : '誤答未確認';
+    }
   }
   return `<div class="row"><div><h3>${e(row.title)}</h3><small>${summaryDate(row.date)} · ${e(row.subject)} · ${e(row.type)} · ${ATTEMPT[row.attempt]}</small>
     ${actions ? `<p><small>${MODE[row.mode]}${row.unit ? ' · ' + e(row.unit) : ''}${detail ? ' · ' + e(detail) : ''}</small></p>` : ''}</div>
-    <div><div class="value">${row.score===null ? '未入力' : dec(row.score)} <small>/ ${dec(row.max)}</small></div>${row.estimated ? pill('推定') : ''}</div>
+    <div><div class="value">${row.score===null ? '未入力' : dec(row.score)} <small>/ ${dec(row.max)}</small></div>${row.paper?.unverified ? pill('配点未確認') : row.estimated ? pill('推定') : ''}</div>
     ${actions ? `<div class="actions">${btn('編集','practice',row.id)}${btn('削除','delete-practice',row.id,'danger ghost')}</div>` : ''}</div>`;
 }
 function metric(glyph, label, value, suffix, detail) {
@@ -63,15 +66,15 @@ export function home(state) {
   const minutes = state.sessions.filter(r => r.date === date).reduce((n, r) => n + r.minutes, 0);
   const plans = state.plans.filter(r => r.date === date);
   const weak = unitStats(state).filter(r => r.score < r.max).slice(0, 3);
-  const target = row && row.score!==null && targetFor(state, row.subject, row.mode);
-  const gap = target == null || row.score===null ? null : Math.round((target - pct(row.score, row.max)) * 10) / 10;
+  const target = row && hasComparableScore(row) && targetFor(state, row.subject, row.mode);
+  const gap = target == null || !hasComparableScore(row) ? null : Math.round((target - pct(row.score, row.max)) * 10) / 10;
   const secondary = first?.date ? daysUntil(first.date, date) : null;
   return `<section class="hero"><div><p class="eyebrow">STUDY DASHBOARD</p><h1>陰の実力を解き放て！</h1><em>Unleash Your Hidden Potential.</em>
     <div class="actions">${btn('演習を記録','practice','','gold','plus')}${state.practiceTemplates.length ? btn('テンプレートから記録','paper-pick','','on-hero') : ''}${btn('学習タイマー','timer','','on-hero','clock')}</div></div>
     <div class="hero-count"><p>${exam}</p><div>${distance == null || distance < 0 ? '' : `<strong>${distance}</strong><span>日</span>`}</div>
     <small>${distance == null ? '試験日未設定' : distance < 0 ? '終了' : mode === 'common' ? '2027.01.16 – 17' : summaryDate(examDate)}</small></div></section>
     <div class="cards">
-    ${metric('analytics','最新の演習',row?.score===null ? '未入力' : row ? dec(row.score) : '—',row ? '/ ' + dec(row.max) + (row.estimated ? '（推定）' : '') : '',row ? e(row.subject) : '記録なし')}
+    ${metric('analytics','最新の演習',row?.score===null ? '未入力' : row ? dec(row.score) : '—',row ? '/ ' + dec(row.max) + (row.paper?.unverified ? '（配点未確認）' : row.estimated ? '（推定）' : '') : '',row ? e(row.subject) : '記録なし')}
     ${metric('clock','今日の学習時間',dec(minutes),'分',`設定した目安 ${dayLimit(state.settings,date)} 分`)}
     ${metric('review','今日までの復習',next.length,'問',`今後 ${activeReviews(state,date).length - next.length} 問`)}
     ${metric('target','目標得点との差',gap == null ? '—' : gap <= 0 ? '達成' : dec(gap),gap > 0 ? 'ポイント' : '',gap == null ? '目標と成績を登録すると表示' : e(row.subject) + ' · 目標 ' + dec(target) + '%')}
@@ -196,8 +199,8 @@ function paperAnalysis(records) {
     for (const i of indices) {
       const section = row.paper.sections[i];
       if (sectionScores[i]!==null) scoreRows.push(`<div class="row"><div><h3>${e(row.title)} · 大問 ${e(section.number)}</h3>
-        <small>${summaryDate(row.date)} · ${e(section.field)} · ${ATTEMPT[row.attempt]}</small></div>
-        ${pill(`${dec(sectionScores[i])} / ${dec(section.points)} 点（${pct(sectionScores[i],section.points)}%）`)}</div>`);
+        <small>${summaryDate(row.date)} · ${e(section.field??'分野未入力')} · ${ATTEMPT[row.attempt]}</small></div>
+        ${pill(`${dec(sectionScores[i])} / ${dec(section.points)} 点（${row.paper.unverified ? '配点未確認' : pct(sectionScores[i],section.points)+'%'}）`)}</div>`);
     }
   }
   const units = paperUnitStats(paperRows).sort((a,b) =>
@@ -213,14 +216,14 @@ function paperAnalysis(records) {
 }
 export function analytics(state, flags, allTypes) {
   const records = filtered(state,flags);
-  const rows = records.filter(r=>r.score!==null);
+  const rows = records.filter(hasComparableScore);
   const latestBy = [...new Map(rows.map(r=>[r.mode+':'+r.subject,r])).keys()].map(key=>rows.find(r=>r.mode+':'+r.subject===key));
   const groups = new Set(rows.map(r=>r.mode+':'+r.subject+':'+r.type+':'+r.attempt));
   const timeline = groups.size === 1 ? rows.slice(0,12).reverse().map(r=>({date:r.date,value:pct(r.score,r.max)})) : [];
   const units = unitStats(state,records).filter(w=>!flags.subject || w.subject===flags.subject);
   const causes = Object.entries(rows.reduce((total,r)=>{ if (r.cause) total[r.cause]=(total[r.cause] ?? 0)+1; return total; },Object.create(null))).sort((a,b)=>b[1]-a[1]);
   const sessions = Object.entries(state.sessions.reduce((total,r)=>{ total[r.date]=(total[r.date] ?? 0)+r.minutes; return total; },Object.create(null))).sort((a,b)=>b[0].localeCompare(a[0])).slice(0,14);
-  const common = state.settings.subjects.map(s=>({subject:s,record:latest(state,s.name,'common',r=>r.score!==null)}));
+  const common = state.settings.subjects.map(s=>({subject:s,record:latest(state,s.name,'common',hasComparableScore)}));
   const complete = common.every(({subject,record})=>record?.max===subject.max);
   const commonTotal = complete ? `${dec(common.reduce((n,x)=>n+x.record.score,0))} / ${dec(common.reduce((n,x)=>n+x.subject.max,0))} 点（科目別の最新値による参考合計）` :
     `未集計（登録済み・満点一致 ${common.filter(({subject,record})=>record?.max===subject.max).length} / ${common.length} 科目）`;
@@ -271,7 +274,7 @@ export function reportText(state,{ type=0, detail=false, subject='', university=
     '## 演習記録（新しい順）',
     ...(records.length ? records.slice(0,cap).map(r=>{
       const target=targetFor(state,r.subject,r.mode);
-      return `- ${r.date} ${r.subject}・${MODE[r.mode]}・${r.type}・${ATTEMPT[r.attempt]}：${r.score===null ? '得点未入力' : r.score+'/'+r.max}${r.estimated?'（推定）':''}${target==null||r.score===null?'':'、目標差 '+dec(target-pct(r.score,r.max))+'ポイント'}${r.unit?'、'+r.unit:''}${r.cause?'、'+r.cause:''}${detail&&r.ability?'、'+r.ability:''}`;
+      return `- ${r.date} ${r.subject}・${MODE[r.mode]}・${r.type}・${ATTEMPT[r.attempt]}：${r.score===null ? '得点未入力' : r.score+'/'+r.max}${r.paper?.unverified?'（配点未確認）':r.estimated?'（推定）':''}${target==null||!hasComparableScore(r)?'':'、目標差 '+dec(target-pct(r.score,r.max))+'ポイント'}${r.unit?'、'+r.unit:''}${r.cause?'、'+r.cause:''}${detail&&r.ability?'、'+r.ability:''}`;
     }) : ['- 記録なし']),
     causes.size>0 && '主な失点原因：'+[...causes].sort((a,b)=>b[1]-a[1]).slice(0,5).map(([c,n])=>`${c} ${n} 件`).join('、'),
     units.length>0 && '苦手単元：'+units.slice(0,detail?10:3).map(w=>`${w.subject} ${w.unit} ${pct(w.score,w.max)}%（${w.kind} ${w.count}件）`).join('、'),

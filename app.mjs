@@ -9,7 +9,7 @@ import {
 } from './forms.mjs';
 import { btn, form } from './ui.mjs';
 import demo from './demo.mjs';
-import { importBatch, paperSnapshot, validatePaper, paperResult, selectedErrors, paperError } from './paper.mjs';
+import { importBatch, mergeTemplate, paperSnapshot, validatePaper, paperResult, selectedErrors, paperError } from './paper.mjs';
 import { paperTitle, paperPicker, paperOptions, paperForm, paperDetails, readPaperForm, outlineBody, referenceBody } from './paper-ui.mjs';
 
 import { WEEKDAYS, studyStages, studyPlan, runKey } from './study-plan.mjs';
@@ -184,7 +184,7 @@ function openTemplate(key, plan) {
   const template = find('practiceTemplates',templateId);
   const run = template?.runs.find(r=>r.round===Number(round));
   if (!run) throw Error('教材・試験回が見つかりません。テンプレートを確認してください。');
-  openPaper(template,{...paperSnapshot(template,run),selected:[],scores:run.sections.map(()=>null),
+  openPaper({...template,source:run.source??template.source},{...paperSnapshot(template,run),selected:[],scores:run.sections.map(()=>null),
     missed:[],confirmed:false,manualScore:null},undefined,plan);
 }
 function renderPaperDetails(target) {
@@ -222,6 +222,7 @@ function updatePaper(target) {
       } else if (result.useInferred) message += ` · 失点 ${Math.round((result.max-result.score)*100)/100} 点`;
     }
   }
+  if (result && paper.unverified) message += '（配点未確認）';
   if (output.value !== message) output.value = message;
 }
 function importModal(type) {
@@ -373,10 +374,12 @@ const submissions = {
     const values=importBatch(await readJSON(data,formElement),kind);
     const templates=kind==='practice-templates';
     const existing=templates ? state.practiceTemplates : state.books.filter(b=>b.outline).map(b=>b.outline);
-    const replacements=values.filter(item=>existing.some(old=>old.id===item.id)).length;
-    if (replacements && !window.confirm(`同じIDの ${replacements} 件の定義を更新しますか？ 過去の演習・復習記録は保持されます。`)) return;
+    const previous = new Map(existing.map(item=>[item.id,item]));
+    const replacements=values.filter(item=>previous.has(item.id)).length;
+    const merged=templates ? values.map(item=>mergeTemplate(previous.get(item.id),item)) : values;
+    if (replacements && !window.confirm(`同じIDの ${replacements} 件の定義を更新しますか？ 過去の演習・復習記録と、ファイルに含まれない試験回は保持されます。`)) return;
     change(next=>{
-      if (templates) for (const item of values) upsert(next.practiceTemplates,item);
+      if (templates) for (const item of merged) upsert(next.practiceTemplates,item);
       else for (const outline of values) {
         const old=next.books.find(book=>book.outline?.id===outline.id);
         upsert(next.books,{

@@ -54,10 +54,11 @@ export function expandNumbers(raw) {
   }
   return [...result];
 }
+export const hasComparableScore = row => row.score !== null && !row.paper?.unverified;
 export function conversion(state, university) {
   function section(weights, mode) {
     const entries = weights.map(({ subject, points, rawMax }) => {
-      const row = latest(state, subject, mode, r => r.score !== null && (mode !== 'secondary' || (r.university === university.name &&
+      const row = latest(state, subject, mode, r => hasComparableScore(r) && (mode !== 'secondary' || (r.university === university.name &&
         (!university.department || r.department === university.department) && (!university.method || r.method === university.method))));
       return { subject, points, available: Boolean(row && row.max === rawMax), value: row?.max === rawMax ? row.score / rawMax * points : null, estimated: Boolean(row?.estimated) };
     });
@@ -237,6 +238,6 @@ export function csv(practices) {
   return '\uFEFF' + [
     ['演習日', 'モード', '科目', '教材・試験名', '区分', '年度', '試行', '得点', '満点', '推定', '単元', '解答分', '失点原因', 'メモ'],
     ...ordered(practices).map(r => [r.date, r.mode === 'common' ? '共通テスト' : '二次試験', r.subject, r.title, r.type, r.year,
-      r.attempt === 'first' ? '初見' : '解き直し', r.score, r.max, r.estimated ? '推定' : '', r.unit, r.minutes, r.cause, r.note]),
+      r.attempt === 'first' ? '初見' : '解き直し', r.score, r.max, r.paper?.unverified ? '配点未確認' : r.estimated ? '推定' : '', r.unit, r.minutes, r.cause, r.note]),
   ].map(row => row.map(cell).join(',')).join('\r\n');
 }

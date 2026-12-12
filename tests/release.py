@@ -72,6 +72,30 @@ def material(id_, title, category, rounds):
     }
 
 
+def mixed_past(i):
+    result = material(f"load-past-{i:03}", f"架空の過去問 {i:03}",
+                      "共通テスト追試験" if i % 8 == 0 else "共通テスト過去問", [1])
+    result["curriculum"] = ("new", "old", "unknown")[i % 3]
+    run = result["runs"][0]
+    if i % 5 == 0:
+        for section in run["sections"]:
+            for key in ("questions", "field", "references"):
+                del section[key]
+        run.pop("additive")
+    elif i % 5 == 1:
+        for section in run["sections"]:
+            for key in ("points", "unit"):
+                del section["questions"][0][key]
+            section.pop("references")
+    elif i % 5 == 2:
+        run["choiceGroups"] = [{"count": 2, "sections": ["3", "4", "5"]}]
+        for index, kind in enumerate(("unordered", "allCorrect", "partial", "unknown")):
+            run["sections"][0]["questions"][index]["grading"] = {"kind": kind}
+    elif i % 5 == 3:
+        run["source"] = {"status":"unverified","description":"架空の未確認ケース"}
+    return result
+
+
 def batch(templates):
     return {"kind": "practice-templates", "version": 1, "templates": templates}
 
@@ -92,13 +116,13 @@ def outline_batch():
                                 "pages": {"from": chapter * 10 + section, "to": chapter * 10 + section + 1},
                                 "problems": [{"from": section * 10, "to": section * 10 + 9}],
                             }
-                            for section in range(1, 5)
+                            for section in range(1, 33 if book == 17 else 38)
                         ],
                     }
-                    for chapter in range(1, 9)
+                    for chapter in range(1, 2)
                 ],
             }
-            for book in range(1, 9)
+            for book in range(1, 18)
         ],
     }
 
@@ -180,16 +204,55 @@ def verify_update(page, site, previous, url):
     print("PASS service-worker update: v1.2.0 to v1.3.0, byte-identical storage until write, old v3 records preserved")
 
 
+
+def verify_template_update(page, temp):
+    dialog=page.locator("dialog")
+    go(page,"review")
+    page.get_by_role("button",name="自動計画を作成・見直す").click()
+    submit(dialog,"この計画を反映")
+    expect(dialog).not_to_be_visible()
+    before=state(page)
+    scheduled=next(p for p in before["plans"] if p.get("auto",{}).get("run",{}).get("round")==2)
+    template=before["practiceTemplates"][0]
+    template["runs"]=template["runs"][:1]
+    template["runs"][0]["sections"][0]["points"]=15
+    template["runs"][0]["sections"][0]["questions"][0]["unit"]="更新後の架空単元"
+    path=put_json(temp / "revision.json",batch([template]))
+    go(page,"practice")
+    dialog=import_file(page,"演習テンプレートJSONを読み込む",path)
+    page.once("dialog",lambda prompt:prompt.accept())
+    submit(dialog,"読み込む")
+    expect(dialog.get_by_label("教材・試験回",exact=True)).to_be_visible()
+    assert dialog.get_by_label("教材・試験回",exact=True).locator("option").count()==3
+    close(dialog)
+    after=state(page)
+    assert len(after["practiceTemplates"])==1
+    for key in ["practices","reviews","plans"]:
+        assert after[key]==before[key]
+    go(page,"review")
+    row=page.locator(".row").filter(has=page.get_by_role("heading",name=scheduled["title"],exact=True))
+    row.get_by_role("button",name="この回を記録").click()
+    expect(dialog.get_by_text("最新の登録内容",exact=False)).to_be_visible()
+    close(dialog)
+    go(page,"practice")
+    page.get_by_role("button",name="編集",exact=True).click()
+    expect(dialog.get_by_text("記録時の試験回",exact=False)).to_be_visible()
+    assert "更新後の架空単元" not in dialog.inner_html()
+    close(dialog)
+    print("PASS partial re-import preserves unlisted scheduled rounds, records, errors and review history")
+
+
 def populate_history(page, path):
     synthetic = page.evaluate("""async key => {
-        const {paperSnapshot, paperResult, selectedErrors} = await import('./paper.mjs');
+        const {paperSnapshot, paperResult, selectedErrors, activeSectionIndices} = await import('./paper.mjs');
         const state = JSON.parse(localStorage.getItem(key));
         const base = state.practices[0];
         let n = 0;
         for (const template of state.practiceTemplates.filter(t => t.id.startsWith('load-'))) {
           for (const run of template.runs) {
-            const paper = {...paperSnapshot(template,run), selected:[], scores:run.sections.map(() => null),
-              missed:['0:0','1:1','2:2','3:3','4:4'], confirmed:true, manualScore:null};
+            const paper = {...paperSnapshot(template,run), selected:run.choiceGroups?.flatMap(g=>g.sections.slice(0,g.count))??[], scores:run.sections.map(() => null),
+              missed:[], confirmed:true, manualScore:null};
+            paper.missed=activeSectionIndices(paper).map(i=>i+':0');
             const {score,max} = paperResult(paper);
             const id = 'release-record-'+(++n);
             state.practices.push({...base,id,paper,score,max,created:base.created+n,
@@ -202,7 +265,7 @@ def populate_history(page, path):
         }
         return state;
     }""", KEY)
-    assert len(synthetic["practices"]) == 94 and len(synthetic["reviews"]) == 466
+    assert len(synthetic["practices"]) == 94 and len(synthetic["reviews"]) == 451
     dialog = restore(page, put_json(path, synthetic))
     expect(dialog).not_to_be_visible()
     assert state(page) == synthetic
@@ -212,10 +275,11 @@ def verify_large(page, browser, device, url, temp):
     cdp = page.context.new_cdp_session(page)
     cdp.send("Emulation.setCPUThrottlingRate", {"rate": 4})
     material_button = "演習テンプレートJSONを読み込む"
-    past = [material(f"load-past-{i:03}", f"架空の過去問 {i:03}", "共通テスト過去問", [1]) for i in range(1, 76)]
+    past = [mixed_past(i) for i in range(1, 76)]
     mock = [material(f"load-mock-{i}", f"架空の予想問題集 {i}", "予想問題集", range(1, 7)) for i in range(1, 4)]
     good = put_json(temp / "large.json", batch(past + mock))
     refs = put_json(temp / "refs.json", outline_batch())
+    subprocess.run(["node", "scripts/validate-textbooks.mjs", str(good), str(refs)],cwd=ROOT,check=True)
 
     dialog = import_file(page, material_button, good)
 
@@ -232,8 +296,10 @@ def verify_large(page, browser, device, url, temp):
     dialog = import_file(page, "参考書の目次JSONを読み込む", refs)
     submit(dialog, "読み込む")
     expect(dialog).not_to_be_visible()
-    assert len(state(page)["books"]) == 8
-    elapsed("Restore 94 attempts and 466 review candidates", lambda: populate_history(page,temp / "history.json"))
+    books=state(page)["books"]
+    assert len(books) == 17
+    assert sum(len(chapter["sections"]) for book in books for chapter in book["outline"]["chapters"]) == 624
+    elapsed("Restore 94 attempts and 451 review candidates", lambda: populate_history(page,temp / "history.json"))
     stored = backup_bytes(page)
     utf8_bytes = len(stored.encode("utf-8"))
     code_units = len(stored.encode("utf-16-le")) // 2
@@ -248,15 +314,15 @@ def verify_large(page, browser, device, url, temp):
         expect(dialog.get_by_role("heading", name="架空の過去問 075 第1回")).to_be_visible()
 
     elapsed("Find a round and open spoiler-free input", open_last_run)
-    elapsed("Reveal 35 question fields", lambda: dialog.get_by_role("button",name="丸つけ後の詳細を表示").click())
-    assert dialog.locator('[name="missed"]').count() == 35
+    elapsed("Reveal 5 major-only fields", lambda: dialog.get_by_role("button",name="丸つけ後の詳細を表示").click())
+    assert dialog.locator('[name="missed"]').count() == 5
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
     assert dialog.evaluate("node => node.scrollWidth <= node.clientWidth + 1")
     close(dialog)
     elapsed("Render analytics for 94 attempts", lambda: go(page,"analytics"))
     expect(page.get_by_role("heading",name="紙の演習の単元別集計")).to_be_visible()
-    elapsed("Render review for 466 candidates", lambda: go(page,"review"))
-    assert page.locator("#main .row").count() >= 466
+    elapsed("Render review for 451 candidates", lambda: go(page,"review"))
+    assert page.locator("#main .row").count() >= 451
 
     cdp.send("Emulation.setCPUThrottlingRate", {"rate": 1})
     page.locator("#topbar").get_by_role("button",name="設定").click()
@@ -358,6 +424,7 @@ def main():
             page.on("pageerror", lambda error: errors.append(str(error)))
             try:
                 verify_update(page,site,args.previous,url)
+                verify_template_update(page,temp)
                 verify_large(page,browser,device,url,temp)
                 assert not errors, errors
             finally:

@@ -149,3 +149,36 @@ test('older v3 backups retain original settings and optional new declarations ar
   data.templates[0].curriculum='unrecognized';
   assert.throws(()=>importBatch(data,'practice-templates'));
 });
+
+test('major-only new-course main papers are eligible and provisional papers are clearly marked',()=>{
+  const state=learner();
+  const base=sample();
+  base.runs=[{round:1,sections:[{number:'1',points:20}]}];
+  state.practiceTemplates=[
+    {...base,id:'old-main',type:'共通テスト過去問',curriculum:'old'},
+    {...base,id:'new-mock',curriculum:'new',type:'予想問題集'},
+    {...base,id:'new-makeup',curriculum:'new',type:'共通テスト追試験'},
+    {...base,id:'new-main',type:'共通テスト過去問',curriculum:'new',source:{status:'unverified',description:'架空'}},
+  ];
+  const rows=schedule(state);
+  assert.deepEqual(rows.map(row=>row.auto.run.templateId),['new-main','new-makeup','new-mock','old-main']);
+  assert.match(rows[0].reason,/自己採点.*配点未確認/);
+  assert.match(rows[0].title,/本試験/);
+  assert.match(rows[1].title,/追試験/);
+});
+
+test('confirmed strengths get maintenance alongside review and limited initial evidence',()=>{
+  const state=defaultState();
+  state.settings.subjects=state.settings.subjects.filter(s=>['物理','化学'].includes(s.name));
+  state.settings.targets={'common:物理':85,'common:化学':85};
+  state.practices=[
+    ...[0,1,2].map(i=>({subject:'物理',mode:'common',attempt:'first',date:`2026-12-0${i+6}`,score:90,max:100})),
+    {subject:'化学',mode:'common',attempt:'first',date:'2026-12-11',score:0,max:100},
+  ];
+  state.reviews=[{id:'due',date:start,due:start,subject:'化学',mode:'shared',history:[{result:'×'}]}];
+  const first=studyPlan(state,start).days[0].rows;
+  assert.equal(first[0].auto.kind,'review');
+  assert.match(first.find(row=>row.auto.subject==='化学').reason,/現状把握/);
+  assert(!first.find(row=>row.auto.subject==='化学').reason.includes('85 ポイント'));
+  assert.match(first.find(row=>row.auto.subject==='物理').title,/得点維持/);
+});

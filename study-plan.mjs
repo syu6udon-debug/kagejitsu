@@ -1,4 +1,4 @@
-import { addDays, daysUntil, today, ordered, EXAM_FIRST, activeReviews, targetFor, pct, unitStats } from './core.mjs';
+import { addDays, daysUntil, today, ordered, EXAM_FIRST, activeReviews, targetFor, pct, unitStats, hasComparableScore } from './core.mjs';
 import { paperUnitStats, paperError, referenceSuggestions } from './paper.mjs';
 
 export const WEEKDAYS = ['月','火','水','木','金','土','日'];
@@ -51,18 +51,19 @@ function evidence(state, date) {
   const reviews = activeReviews(state,date).filter(r=>r.history.at(-1)?.result!=='○' &&
     (r.mode===mode || r.mode==='shared' || (mode==='secondary' && r.carry)));
   return [...subjects].map((subject,index)=>{
-    const first = recent.filter(r=>r.subject===subject && r.score!==null).slice(0,3);
+    const first = recent.filter(r=>r.subject===subject && hasComparableScore(r)).slice(0,3);
     const last = rows.find(r=>r.subject===subject)?.date;
     const target = targetFor(state,subject,mode);
     const average = first.length ? first.reduce((s,r)=>s+pct(r.score,r.max),0)/first.length : null;
     const gap = first.length>=3 && target!=null ? Math.max(0,target-average) : 0;
+    const maintain = first.length>=3 && average>=(target ?? 80);
     const enoughExercises = recent.filter(r=>r.subject===subject).length>=2;
     const weak = enoughExercises && paper.filter(r=>r.subject===subject && r.count>=5 && r.rate>=.2)
       .sort((a,b)=>b.rate-a.rate)[0];
     const legacy = enoughExercises && units.find(r=>r.subject===subject && r.count>=5 && r.score/r.max<=.8);
     const stale = last ? Math.min(21,Math.max(0,daysUntil(date,last))) : 21;
     const pending = reviews.filter(r=>r.subject===subject);
-    return {subject,index,first:first.length,last,target,gap,weak,legacy,stale,pending,
+    return {subject,index,first:first.length,last,gap,maintain,weak,legacy,stale,pending,
       weight:weights.get(subject) ?? 0, relativeWeight:(weights.get(subject) ?? 0)/weightMax,
       minutes:state.settings.subjects.find(s=>s.name===subject)?.minutes ?? null};
   });
@@ -94,6 +95,7 @@ function explain(item) {
   return [
     item.first<3 && `初見の得点記録 ${item.first} 件。現状把握を優先`,
     item.gap>0 && `直近の初見3件の平均で目標まで ${Math.round(item.gap)} ポイント`,
+    item.maintain && '初見3件の得点水準を維持',
     item.weight>0 && `第1志望の換算配点 ${item.weight} 点`,
     item.stale>=7 && item.last && `最終演習 ${item.last}`,
   ].filter(Boolean).join('・') || '科目を偏らせずに演習';
@@ -125,12 +127,14 @@ function buildPlan(state, start, count, kept) {
   const reserved = new Set(state.settings.reservedRuns ?? []);
   const planned = new Map();
   const reinforced = new Set(kept.filter(p=>!p.done && p.date>=start && p.auto?.unit).map(p=>JSON.stringify([p.auto.subject,p.auto.unit])));
+  const maintained = new Set();
+  const typeOrder = ['共通テスト過去問','共通テスト追試験','大学別過去問','予想問題集','模擬試験'];
   const runs = state.practiceTemplates.filter(t=>t.mode===mode &&
-    ['共通テスト過去問','共通テスト追試験','予想問題集','模擬試験','大学別過去問'].includes(t.type))
-    .flatMap(t=>t.runs.map(run=>({t,run,key:runKey(t.id,run.round)})))
+    typeOrder.includes(t.type))
+    .flatMap(t=>t.runs.map(run=>({t,run,key:runKey(t.id,run.round),unverified:(run.source??t.source)?.status==='unverified'})))
     .sort((a,b)=>Number(b.t.curriculum==='new')-Number(a.t.curriculum==='new') ||
       Number(a.t.curriculum==='old')-Number(b.t.curriculum==='old') ||
-      Number(b.t.type.includes('過去問'))-Number(a.t.type.includes('過去問')) || b.t.year-a.t.year ||
+      typeOrder.indexOf(a.t.type)-typeOrder.indexOf(b.t.type) || Number(a.unverified)-Number(b.unverified) || b.t.year-a.t.year ||
       a.t.id.localeCompare(b.t.id) || a.run.round-b.run.round);
   const references = new Map(subjects.map(item=>[item.subject,bookFor(state,item,practices)]));
   const queue = activeReviews(state,start).filter(row=>row.mode===mode || row.mode==='shared' || (mode==='secondary' && row.carry));
@@ -197,12 +201,12 @@ function buildPlan(state, start, count, kept) {
       }
     }
     if (selected) {
-      const {t,run,key} = selected;
+      const {t,run,key,unverified} = selected;
       const attempt = taken.has(key)?'redo':'first';
       const marking = Math.max(5,Math.ceil(subject.minutes*.2));
       const reason = [`演習 ${subject.minutes} 分＋自己採点 ${marking} 分`,explain(subject),
-        reserved.has(key) && '本番直前用に確保した回', days!==null && days<=14 && `本番まで ${days} 日`].filter(Boolean).join('。');
-      if (add(`${t.title}｜${t.year}年度・${t.type}・第${run.round}回 · ${CURRICULUM[t.curriculum ?? 'unknown']} · ${attempt==='first'?'初見':'解き直し'}`,
+        unverified && '出典・配点未確認', reserved.has(key) && '本番直前用に確保した回', days!==null && days<=14 && `本番まで ${days} 日`].filter(Boolean).join('。');
+      if (add(`${t.title}｜${t.year}年度・${t.type==='共通テスト過去問'?'共通テスト過去問（本試験）':t.type}・第${run.round}回 · ${CURRICULUM[t.curriculum ?? 'unknown']} · ${attempt==='first'?'初見':'解き直し'}`,
         reason,subject.minutes+marking,{kind:'practice',subject:t.subject,run:{templateId:t.id,round:run.round,attempt}})) {
         scheduled.add(key);
         planned.set(t.subject,(planned.get(t.subject) ?? 0)+1);
@@ -212,12 +216,18 @@ function buildPlan(state, start, count, kept) {
       const minutes = Math.min(remaining,focus==='taper'||days===1?20:30);
       if (item && minutes>=5) {
         const marking = Math.min(5,Math.floor(minutes/3));
-        const brief = days===1 ? '手元の教材で最終確認' : item.first<3 ? '手元の問題で現状把握' : '手元の問題で短時間演習';
+        const brief = days===1 ? '手元の教材で最終確認' : item.first<3 ? '手元の問題で現状把握' : item.maintain ? '手元の問題で得点維持' : '手元の問題で短時間演習';
         if (add(`${item.subject}｜${brief}`,`演習・確認 ${minutes-marking} 分＋採点・見直し ${marking} 分。 ${explain(item)}。使う教材・試験回は未指定`,
           minutes,{kind:'short',subject:item.subject})) planned.set(item.subject,(planned.get(item.subject) ?? 0)+1);
       }
     }
     if (day.rows.length<3 && !day.rows.some(row=>row.auto.kind==='reinforce')) reinforce(weak);
+    const maintenance = ranked.find(item=>item.maintain && !maintained.has(item.subject) &&
+      !day.rows.some(row=>row.auto.subject===item.subject) &&
+      !kept.some(row=>row.date>=start && row.date<=addDays(start,count-1) && row.title===item.subject+'｜得点維持'));
+    if (day.rows.length<3 && maintenance && remaining>=10 &&
+      add(maintenance.subject+'｜得点維持','初見3件の得点水準を維持するため、手元の教材で解法と自己採点を確認',Math.min(15,remaining),
+        {kind:'short',subject:maintenance.subject})) maintained.add(maintenance.subject);
     return day;
   });
 }

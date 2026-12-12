@@ -1,0 +1,253 @@
+import { addDays, daysUntil, today, EXAM_FIRST, activeReviews, pct, timerElapsed } from './core.mjs';
+import { referenceSuggestions } from './paper.mjs';
+import { subjectEvidence, priority, currentReviews } from './adaptive.mjs';
+import { durationModel } from './timing.mjs';
+
+export const WEEKDAYS = ['月','火','水','木','金','土','日'];
+export const FOCUS = {
+  survey:'現状把握', repair:'弱点補強', mock:'実戦演習', taper:'最終調整',
+};
+export const CURRICULUM = { new:'新課程', old:'旧課程', unknown:'課程未確認' };
+export const runKey = (templateId, round) => `${templateId}:${round}`;
+export const weekday = date => (new Date(date).getUTCDay() + 6) % 7;
+export const dayLimit = (settings, date) => settings.focusLimit?.date===date ? settings.focusLimit.minutes :
+  settings.weeklyMinutes?.[weekday(date)] ?? settings.budget;
+export const examDate = state => state.settings.mode === 'common' ? EXAM_FIRST : state.universities[0]?.date || '';
+export function studyStages(state) {
+  if (state.settings.stages) return state.settings.stages;
+  const exam = examDate(state) || EXAM_FIRST;
+  return [
+    { start:addDays(exam,-365), focus:'survey' },
+    { start:addDays(exam,-28), focus:'repair' },
+    { start:addDays(exam,-17), focus:'mock' },
+    { start:addDays(exam,-7), focus:'taper' },
+  ];
+}
+
+const total = rows => rows.reduce((sum,row)=>sum+row.minutes,0);
+export function startedIds(state) {
+  const ids=new Set(state.plans.filter(p=>p.startedAt!==undefined).map(p=>p.id));
+  for (const row of [...state.sessions,...state.practices,state.timer]) if (row?.planId) ids.add(row.planId);
+  for (const row of state.reviews) for (const mark of row.history) if (mark.planId) ids.add(mark.planId);
+  return ids;
+}
+export function timeBudget(state, plans, date, carry=true) {
+  const sessions = state.sessions.filter(row=>row.date===date);
+  if (carry && state.timer && date===today()) {
+    const minutes=timerElapsed(state.timer)/60000;
+    if (minutes>0) sessions.push({minutes,planId:state.timer.planId});
+  }
+  const credited = new Map();
+  for (const session of sessions) {
+    if (session.planId) credited.set(session.planId,(credited.get(session.planId) ?? 0) + session.minutes);
+  }
+  const actual = total(sessions);
+  const reserved = plans.filter(row=>row.date===date).reduce((sum,row)=>{
+    const minutes = credited.get(row.id);
+    return sum + (row.done && minutes !== undefined ? 0 : Math.max(0,row.minutes-(minutes ?? 0)));
+  },0);
+  let carried=0;
+  if (carry && plans.length) {
+    const active=startedIds(state);
+    for (const p of plans) if (p.date<date && !p.done && active.has(p.id)) {
+      carried+=Math.max(0,p.minutes-(credited.get(p.id)??0)-total(state.sessions.filter(s=>s.planId===p.id && s.date<date)));
+    }
+  }
+  const limit = dayLimit(state.settings,date);
+  return {limit, actual, reserved:reserved+carried, available:Math.max(0,Math.floor(limit-actual-reserved-carried+1e-8))};
+}
+
+const normalized = s => s?.normalize('NFKC').trim().toLowerCase();
+function bookFor(state,item) {
+  const key=normalized(item.unit);
+  if (!key) return null;
+  const direct=referenceSuggestions(state,item.refs).filter(r=>r.section && r.book.subject===item.subject);
+  const byPreference=(a,b)=>Number(Boolean(b.book.preferred))-Number(Boolean(a.book.preferred));
+  if (direct.length) return direct.sort(byPreference)[0];
+  const choices=[];
+  for (const book of state.books.filter(b=>b.subject===item.subject)) {
+    for (const chapter of book.outline?.chapters ?? []) {
+      const section=chapter.sections.find(s=>[s.unit,s.title].some(x=>normalized(x)===key));
+      if (section) choices.push({book,chapter,section});
+    }
+    if (normalized(book.unit)===key) choices.push({book});
+  }
+  return choices.sort((a,b)=>Number(Boolean(b.section))-Number(Boolean(a.section)) || byPreference(a,b))[0];
+}
+
+function explain(item) {
+  return [
+    item.first<3 && `初見の得点記録 ${item.first} 件。現状把握を優先`,
+    item.first===3 && item.gap>0 && `直近の初見3件の平均で目標まで ${Math.round(item.gap)} ポイント`,
+    item.maintain && '初見3件の得点水準を維持',
+    item.weight>0 && `第1志望の換算配点 ${item.weight} 点`,
+    item.stale>=7 && item.last && `最終演習 ${item.last}`,
+  ].filter(Boolean).join('・') || '科目を偏らせずに演習';
+}
+
+function buildPlan(state, start, count, kept, revising=false) {
+  const mode = state.settings.mode;
+  const exam = examDate(state);
+  const stages = studyStages(state);
+  const subjects = subjectEvidence(state,start);
+  const timing=durationModel(state,start);
+  const started=startedIds(state);
+  const taken = new Map();
+  const rememberRun = (run, date)=>{
+    const key = runKey(run.templateId,run.round);
+    if (!taken.has(key) || date>taken.get(key)) taken.set(key,date);
+  };
+  for (const row of state.practices) if (row.paper) rememberRun(row.paper,row.date);
+  const scheduled = new Set();
+  const reviewed = new Map();
+  for (const p of kept) {
+    if (p.auto?.run) {
+      if (p.done) rememberRun(p.auto.run,p.date);
+      else scheduled.add(runKey(p.auto.run.templateId,p.auto.run.round));
+    }
+    if (!p.done || p.date>=start) for (const key of p.auto?.reviewIds ?? []) {
+      if (!reviewed.has(key) || p.date>reviewed.get(key)) reviewed.set(key,p.date);
+    }
+  }
+  const reserved = new Set(state.settings.reservedRuns ?? []);
+  const planned = new Map();
+  const reinforced = new Set(kept.filter(p=>p.auto?.unit && (p.date>=start || (!p.done && started.has(p.id)))).map(p=>JSON.stringify([p.auto.subject,p.auto.unit])));
+  const maintained = new Set();
+  const typeOrder = ['共通テスト過去問','共通テスト追試験','大学別過去問','予想問題集','模擬試験'];
+  const runs = state.practiceTemplates.filter(t=>t.mode===mode &&
+    typeOrder.includes(t.type))
+    .flatMap(t=>t.runs.map(run=>({t,run,key:runKey(t.id,run.round),unverified:(run.source??t.source)?.status==='unverified'})))
+    .sort((a,b)=>Number(b.t.curriculum==='new')-Number(a.t.curriculum==='new') ||
+      Number(a.t.curriculum==='old')-Number(b.t.curriculum==='old') ||
+      typeOrder.indexOf(a.t.type)-typeOrder.indexOf(b.t.type) || Number(a.unverified)-Number(b.unverified) || b.t.year-a.t.year ||
+      a.t.id.localeCompare(b.t.id) || a.run.round-b.run.round);
+  const references = new Map(subjects.map(item=>[item.subject,bookFor(state,item)]));
+  const current=new Set(currentReviews(state,start,mode).map(({row})=>row.id));
+  const queue = activeReviews(state,start).filter(row=>current.has(row.id));
+  return Array.from({length:count},(_,index)=>{
+    const date = addDays(start,index);
+    const focus = stages.findLast(stage=>stage.start<=date)?.focus ?? 'survey';
+    const days = exam ? daysUntil(exam,date) : null;
+    const budget = timeBudget(state,kept,date,index===0);
+    const day = {date, focus, days, ...budget, rows:[]};
+    let remaining = budget.available;
+    const existing=state.plans.filter(p=>p.date===date);
+    if ((days!==null && days<=0) || (!revising && existing.length && existing.every(p=>p.done))) return day;
+    const todayPlans=kept.filter(p=>p.date===date || (index===0 && !p.done && p.date<date && started.has(p.id)));
+    const existingTitles = new Set(todayPlans.map(row=>row.title));
+    const countSubject=subject=>planned.set(subject,(planned.get(subject)??0)+1);
+    for (const p of todayPlans) if (p.auto?.subject) countSubject(p.auto.subject);
+    const add = (title, reason, minutes, auto)=>{
+      if (minutes<(auto.kind==='review'?1:5) || minutes>remaining || existingTitles.has(title)) return false;
+      day.rows.push({date,title:title.slice(0,200),reason:reason.slice(0,2000),minutes,auto});
+      existingTitles.add(title);
+      remaining -= minutes;
+      return true;
+    };
+
+    const due=[];
+    let reviewMinutes=0;
+    for (const r of queue) {
+      if (r.due>date || due.length===5) break;
+      if (reviewed.has(r.id) && reviewed.get(r.id)>=r.due) continue;
+      const minutes=timing.estimate(r.subject,'review',5);
+      if (reviewMinutes+minutes>remaining) continue;
+      due.push(r);
+      reviewMinutes+=minutes;
+    }
+    if (due.length && add('期限が来た問題を復習',`期限を迎えた ${due.length} 問（合計目安 ${reviewMinutes} 分）`,reviewMinutes,
+      {kind:'review',reviewIds:due.map(r=>r.id)}))
+      due.forEach(r=>reviewed.set(r.id,date));
+
+    const near = days!==null && days<=7;
+    const canUse = r => !scheduled.has(r.key) && (!reserved.has(r.key) || near) &&
+      (!taken.has(r.key) || daysUntil(date,taken.get(r.key))>=3);
+    const rank=item=>priority(item,focus,planned.get(item.subject)??0);
+    const ranked = [...subjects].sort((a,b)=>rank(b)-rank(a) || a.index-b.index);
+    const unitKey = item=>JSON.stringify([item.subject,item.unit]);
+    const weak = ranked.find(item=>item.unit && !reinforced.has(unitKey(item)));
+    const reinforce = item=>{
+      if (!item || remaining<10) return false;
+      const unit = item.unit;
+      const ref = references.get(item.subject);
+      const pages = ref?.section?.pages ?? ref?.chapter?.pages;
+      const material = ref ? [ref.book.title,ref.chapter?.title,ref.section?.title??'節未確認',
+        pages ? `p. ${pages.from}–${pages.to}` : ref.book.pages || 'ページ未確認',!ref.section?.problems?.length && '問題番号未確認'].filter(Boolean).join('｜') : '関連参考書は未確認';
+      const reason = item.weak ? `${item.weak.status}・初見の誤答率 ${pct(item.weak.confirmedErrors,item.weak.count)}%（${item.weak.count}問）${item.weak.lossCount ? `・確認できた失点 ${item.weak.loss} 点` : ''}` :
+        '未克服問題の関連単元を確認（傾向の判断は保留）';
+      const minutes=timing.estimate(item.subject,'reinforce',focus==='repair'?30:20);
+      if (!add(`${item.subject}｜${unit}の補強`.slice(0,200),`${reason}。 ${material}`,Math.min(minutes,remaining),
+        {kind:'reinforce',subject:item.subject,unit,...(ref && {bookId:ref.book.id,...(ref.section && {sectionId:ref.section.id})})})) return false;
+      reinforced.add(unitKey(item));
+      countSubject(item.subject);
+      return true;
+    };
+
+    if (focus==='repair' && remaining>=35 && !near) reinforce(weak);
+    const fullToday=todayPlans.filter(p=>p.auto?.run);
+    const otherPapers=state.practices.filter(r=>r.mode===mode && r.paper && r.date===date &&
+      !fullToday.some(p=>p.id===r.planId || (r.paper.templateId===p.auto.run.templateId && r.paper.round===p.auto.run.round)));
+    const limit=days===1?0:focus==='taper'?1:focus==='mock'?3:2;
+    const usedSubjects=new Set([...fullToday.map(p=>p.auto.subject),...otherPapers.map(r=>r.subject)]);
+    const passes=[runs.filter(r=>near && reserved.has(r.key) && !taken.has(r.key)),
+      runs.filter(r=>!taken.has(r.key)),runs.filter(r=>taken.has(r.key))];
+    function addFull() {
+      // Only metadata determines selection. Never inspect unseen sections or units.
+      for (const pass of passes) for (const item of ranked) {
+        if (item.minutes===null || usedSubjects.has(item.subject)) continue;
+        const selected=pass.find(r=>r.t.subject===item.subject && canUse(r));
+        if (!selected) continue;
+        const {t,run,key,unverified}=selected;
+        const attempt=taken.has(key)?'redo':'first';
+        const {total,reason:duration}=timing.paper(item,attempt);
+        if (total>remaining) continue;
+        const reason=[duration,explain(item),unverified && '出典・配点未確認',reserved.has(key) && '本番直前用に確保した回',
+          days!==null && days<=14 && `本番まで ${days} 日`].filter(Boolean).join('。');
+        const label=t.type==='共通テスト過去問'?'共通テスト過去問（本試験）':t.type;
+        const suffix=`｜${t.year}年度・${label}・第${run.round}回 · ${CURRICULUM[t.curriculum ?? 'unknown']} · ${attempt==='first'?'初見':'解き直し'}`;
+        if (!add(t.title.slice(0,200-suffix.length)+suffix,reason,total,
+          {kind:'practice',subject:t.subject,run:{templateId:t.id,round:run.round,attempt}})) continue;
+        scheduled.add(key);
+        usedSubjects.add(t.subject);
+        countSubject(t.subject);
+        return true;
+      }
+      return false;
+    }
+    let fullCount=fullToday.length+new Set(otherPapers.map(r=>runKey(r.paper.templateId,r.paper.round))).size;
+    if (fullCount<limit && addFull()) fullCount++;
+    if (!fullCount) {
+      const item = ranked[0];
+      const minutes = Math.min(remaining,focus==='taper'||days===1?20:30);
+      if (item && minutes>=5) {
+        const marking = Math.min(5,Math.floor(minutes/3));
+        const brief = days===1 ? '手元の教材で最終確認' : item.first<3 ? '手元の問題で現状把握' : item.maintain ? '手元の問題で得点維持' : '手元の問題で短時間演習';
+        if (add(`${item.subject}｜${brief}`,`演習・確認 ${minutes-marking} 分＋採点・見直し ${marking} 分。 ${explain(item)}。使う教材・試験回は未指定`,
+          minutes,{kind:'short',subject:item.subject})) countSubject(item.subject);
+      }
+    }
+    if (!day.rows.some(row=>row.auto.kind==='reinforce')) reinforce(weak);
+    while (fullCount<limit && addFull()) fullCount++;
+    const maintenance = ranked.find(item=>item.maintain && !maintained.has(item.subject) &&
+      !usedSubjects.has(item.subject) && !day.rows.some(row=>row.auto.subject===item.subject) &&
+      !kept.some(row=>row.date>=start && row.date<=addDays(start,count-1) && row.title===item.subject+'｜得点維持'));
+    if (maintenance && remaining>=10 &&
+      add(maintenance.subject+'｜得点維持','初見3件の得点水準を維持するため、手元の教材で解法と自己採点を確認',Math.min(15,remaining),
+        {kind:'short',subject:maintenance.subject})) maintained.add(maintenance.subject);
+    return day;
+  });
+}
+
+export function studyPlan(state, start = today()) {
+  const end = addDays(start,7);
+  const started = startedIds(state);
+  const replaced = state.plans.filter(row=>row.auto && !row.done && !row.locked && row.deferredOn!==start && !started.has(row.id) && row.date>=start && row.date<=end);
+  const ids = new Set(replaced.map(row=>row.id));
+  const kept = state.plans.filter(row=>!ids.has(row.id));
+  const days = buildPlan(state,start,8,kept);
+  return { kept, replaced, days };
+}
+
+export function proposalsForDay(state, date, revising=false) {
+  return buildPlan(state,date,1,state.plans,revising)[0].rows;
+}

@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 STATIC = (
     "index.html", "style.css", "app.mjs", "core.mjs", "ui.mjs", "views.mjs",
     "forms.mjs", "paper.mjs", "paper-ui.mjs", "demo.mjs",
-    "manifest.webmanifest", "sw.js", "assets", "templates",
+    "manifest.webmanifest", "sw.js", "assets", "templates", "study-plan.mjs", "study-plan-ui.mjs",
 )
 KEY = "kagejitsu:state:v1"
 
@@ -72,6 +72,30 @@ def material(id_, title, category, rounds):
     }
 
 
+def mixed_past(i):
+    result = material(f"load-past-{i:03}", f"架空の過去問 {i:03}",
+                      "共通テスト追試験" if i % 8 == 0 else "共通テスト過去問", [1])
+    result["curriculum"] = ("new", "old", "unknown")[i % 3]
+    run = result["runs"][0]
+    if i % 5 == 0:
+        for section in run["sections"]:
+            for key in ("questions", "field", "references"):
+                del section[key]
+        run.pop("additive")
+    elif i % 5 == 1:
+        for section in run["sections"]:
+            for key in ("points", "unit"):
+                del section["questions"][0][key]
+            section.pop("references")
+    elif i % 5 == 2:
+        run["choiceGroups"] = [{"count": 2, "sections": ["3", "4", "5"]}]
+        for index, kind in enumerate(("unordered", "allCorrect", "partial", "unknown")):
+            run["sections"][0]["questions"][index]["grading"] = {"kind": kind}
+    elif i % 5 == 3:
+        run["source"] = {"status":"unverified","description":"架空の未確認ケース"}
+    return result
+
+
 def batch(templates):
     return {"kind": "practice-templates", "version": 1, "templates": templates}
 
@@ -92,13 +116,13 @@ def outline_batch():
                                 "pages": {"from": chapter * 10 + section, "to": chapter * 10 + section + 1},
                                 "problems": [{"from": section * 10, "to": section * 10 + 9}],
                             }
-                            for section in range(1, 5)
+                            for section in range(1, 33 if book == 17 else 38)
                         ],
                     }
-                    for chapter in range(1, 9)
+                    for chapter in range(1, 2)
                 ],
             }
-            for book in range(1, 9)
+            for book in range(1, 18)
         ],
     }
 
@@ -132,9 +156,14 @@ def wait_worker(page):
 
 
 def verify_update(page, site, previous, url):
-    sources = subprocess.check_output(["git", "archive", previous, *STATIC], cwd=ROOT)
+    old_files = subprocess.check_output(["git","ls-tree","--name-only",previous],cwd=ROOT).decode().splitlines()
+    modules = ("focus.mjs","focus-ui.mjs","adaptive.mjs","timing.mjs")
+    sources = subprocess.check_output(["git","archive",previous,
+                                      *(name for name in (*STATIC,*modules) if name in old_files)],cwd=ROOT)
     with tarfile.open(fileobj=io.BytesIO(sources)) as archive:
         archive.extractall(site, filter="data")
+    if "focus.mjs" in old_files:
+        page.clock.set_fixed_time("2026-12-11T12:00:00Z")
     page.goto(url)
     wait_worker(page)
     go(page, "practice")
@@ -142,20 +171,31 @@ def verify_update(page, site, previous, url):
     submit(dialog, "読み込む")
     expect(dialog.get_by_label("教材・試験回",exact=True)).to_be_visible()
     submit(dialog, "入力へ")
-    dialog.get_by_label("記録方法").select_option("errors")
-    dialog.locator('[name="missed-0:0"]').check()
+    dialog.get_by_role("button",name="丸つけ後の詳細を表示").click()
+    dialog.locator('[name="missed"][value="0:0"]').check()
     field(dialog, "manual", 0)
     submit(dialog)
     expect(dialog).not_to_be_visible()
+    if "focus.mjs" in old_files:
+        go(page,"review")
+        page.get_by_role("button",name="学習計画を追加").click()
+        field(dialog,"title","架空の更新前課題")
+        field(dialog,"minutes",10)
+        submit(dialog)
+        go(page,"home")
+        page.locator("#next-action").get_by_role("button",name="学習開始").click()
+        dialog.get_by_role("button",name="時間を計測").click()
+        close(dialog)
+        go(page,"practice")
     old = state(page)
     raw = backup_bytes(page)
-    assert old["version"] == 2 and old["practices"][-1]["score"] == 0
-    assert old["practices"][-1]["paper"]["entry"] == "errors"
+    assert old["version"] == 3 and old["practices"][-1]["score"] == 0
+    assert old["practices"][-1]["paper"]["missed"] == ["0:0"]
     assert len(old["reviews"]) == 1
     page.evaluate("caches.open('release-unrelated')")
     old_caches = set(page.evaluate("caches.keys()"))
 
-    for path in STATIC:
+    for path in (*STATIC,*modules):
         if (ROOT / path).is_dir():
             shutil.copytree(ROOT / path, site / path, dirs_exist_ok=True)
         else:
@@ -167,7 +207,9 @@ def verify_update(page, site, previous, url):
     assert backup_bytes(page) == raw
     caches = set(page.evaluate("caches.keys()"))
     assert "release-unrelated" in caches
-    assert old_caches - caches == {"kagejitsu-shell:v1.1.0"}
+    old_shell = {key for key in old_caches if key.startswith("kagejitsu-shell:")}
+    assert len(old_shell)==1 and old_caches - caches == old_shell
+    assert caches - old_caches == {"kagejitsu-shell:v1.5.0"}
     assert len(caches - old_caches) == 1
     page.get_by_role("button", name="編集", exact=True).click()
     expect(dialog.locator('[name="missed"][value="0:0"]')).to_be_checked()
@@ -176,23 +218,72 @@ def verify_update(page, site, previous, url):
     expect(dialog).not_to_be_visible()
     new = state(page)
     assert new["version"] == 3 and new["reviews"] == old["reviews"]
-    old_record = old["practices"][0]
-    del old_record["paper"]["entry"]
-    old_record["paper"]["selected"] = []
     assert new["practices"] == old["practices"]
-    print("PASS service-worker update: v1.1.0 to current, byte-identical storage until write, v2 migration preserved")
+    if "focus.mjs" in old_files:
+        assert new["timer"]["planId"] == new["plans"][0]["id"] == old["timer"]["planId"]
+        go(page,"home")
+        page.locator("#next-action").get_by_role("button",name="学習を再開").click()
+        expect(dialog.locator("#focus-clock")).to_be_visible()
+        field(dialog,"focusMinutes",5)
+        submit(dialog,"この課題を完了")
+        close(dialog)
+        assert len(state(page)["sessions"])==1 and not state(page)["timer"]
+        expect(page.locator("#next-action")).to_contain_text("本日の計画完了")
+        page.clock.set_fixed_time("2026-12-12T12:00:00Z")
+        page.reload()
+        expect(page.locator("#next-action")).not_to_contain_text("本日の計画完了")
+    print(f"PASS service-worker update: {previous} to v1.5.0, byte-identical storage until write, old v3 records preserved")
+
+
+
+def verify_template_update(page, temp):
+    dialog=page.locator("dialog")
+    go(page,"review")
+    page.get_by_role("button",name="自動計画を作成・見直す").click()
+    submit(dialog,"この計画を反映")
+    expect(dialog).not_to_be_visible()
+    before=state(page)
+    scheduled=next(p for p in before["plans"] if p.get("auto",{}).get("run",{}).get("round")==2)
+    template=before["practiceTemplates"][0]
+    template["runs"]=template["runs"][:1]
+    template["runs"][0]["sections"][0]["points"]=15
+    template["runs"][0]["sections"][0]["questions"][0]["unit"]="更新後の架空単元"
+    path=put_json(temp / "revision.json",batch([template]))
+    go(page,"practice")
+    dialog=import_file(page,"演習テンプレートJSONを読み込む",path)
+    page.once("dialog",lambda prompt:prompt.accept())
+    submit(dialog,"読み込む")
+    expect(dialog.get_by_label("教材・試験回",exact=True)).to_be_visible()
+    assert dialog.get_by_label("教材・試験回",exact=True).locator("option").count()==3
+    close(dialog)
+    after=state(page)
+    assert len(after["practiceTemplates"])==1
+    for key in ["practices","reviews","plans"]:
+        assert after[key]==before[key]
+    go(page,"review")
+    row=page.locator(".row").filter(has=page.get_by_role("heading",name=scheduled["title"],exact=True))
+    row.get_by_role("button",name="この回を記録").click()
+    expect(dialog.get_by_text("最新の登録内容",exact=False)).to_be_visible()
+    close(dialog)
+    go(page,"practice")
+    page.get_by_role("button",name="編集",exact=True).click()
+    expect(dialog.get_by_text("記録時の試験回",exact=False)).to_be_visible()
+    assert "更新後の架空単元" not in dialog.inner_html()
+    close(dialog)
+    print("PASS partial re-import preserves unlisted scheduled rounds, records, errors and review history")
 
 
 def populate_history(page, path):
     synthetic = page.evaluate("""async key => {
-        const {paperSnapshot, paperResult, selectedErrors} = await import('./paper.mjs');
+        const {paperSnapshot, paperResult, selectedErrors, activeSectionIndices} = await import('./paper.mjs');
         const state = JSON.parse(localStorage.getItem(key));
         const base = state.practices[0];
         let n = 0;
         for (const template of state.practiceTemplates.filter(t => t.id.startsWith('load-'))) {
           for (const run of template.runs) {
-            const paper = {...paperSnapshot(template,run), selected:[], scores:run.sections.map(() => null),
-              missed:['0:0','1:1','2:2','3:3','4:4'], confirmed:true, manualScore:null};
+            const paper = {...paperSnapshot(template,run), selected:run.choiceGroups?.flatMap(g=>g.sections.slice(0,g.count))??[], scores:run.sections.map(() => null),
+              missed:[], confirmed:true, manualScore:null};
+            paper.missed=activeSectionIndices(paper).map(i=>i+':0');
             const {score,max} = paperResult(paper);
             const id = 'release-record-'+(++n);
             state.practices.push({...base,id,paper,score,max,created:base.created+n,
@@ -205,7 +296,7 @@ def populate_history(page, path):
         }
         return state;
     }""", KEY)
-    assert len(synthetic["practices"]) == 94 and len(synthetic["reviews"]) == 466
+    assert len(synthetic["practices"]) == 94 and len(synthetic["reviews"]) == 451
     dialog = restore(page, put_json(path, synthetic))
     expect(dialog).not_to_be_visible()
     assert state(page) == synthetic
@@ -215,10 +306,11 @@ def verify_large(page, browser, device, url, temp):
     cdp = page.context.new_cdp_session(page)
     cdp.send("Emulation.setCPUThrottlingRate", {"rate": 4})
     material_button = "演習テンプレートJSONを読み込む"
-    past = [material(f"load-past-{i:03}", f"架空の過去問 {i:03}", "共通テスト過去問", [1]) for i in range(1, 76)]
+    past = [mixed_past(i) for i in range(1, 76)]
     mock = [material(f"load-mock-{i}", f"架空の予想問題集 {i}", "予想問題集", range(1, 7)) for i in range(1, 4)]
     good = put_json(temp / "large.json", batch(past + mock))
     refs = put_json(temp / "refs.json", outline_batch())
+    subprocess.run(["node", "scripts/validate-textbooks.mjs", str(good), str(refs)],cwd=ROOT,check=True)
 
     dialog = import_file(page, material_button, good)
 
@@ -227,16 +319,18 @@ def verify_large(page, browser, device, url, temp):
         expect(dialog.get_by_label("教材・試験回",exact=True)).to_be_visible(timeout=15000)
 
     elapsed("Import 75 past rounds + 18 mock rounds", install_templates)
-    assert len(state(page)["practiceTemplates"]) == 79  # Includes the two original rounds.
-    assert dialog.get_by_label("教材・試験回",exact=True).locator("option").count() == 95
+    assert len(state(page)["practiceTemplates"]) == 79  # Includes the original sample material.
+    assert dialog.get_by_label("教材・試験回",exact=True).locator("option").count() == 96
     close(dialog)
 
     go(page, "library")
     dialog = import_file(page, "参考書の目次JSONを読み込む", refs)
     submit(dialog, "読み込む")
     expect(dialog).not_to_be_visible()
-    assert len(state(page)["books"]) == 8
-    elapsed("Restore 94 attempts and 466 review candidates", lambda: populate_history(page,temp / "history.json"))
+    books=state(page)["books"]
+    assert len(books) == 17
+    assert sum(len(chapter["sections"]) for book in books for chapter in book["outline"]["chapters"]) == 624
+    elapsed("Restore 94 attempts and 451 review candidates", lambda: populate_history(page,temp / "history.json"))
     stored = backup_bytes(page)
     utf8_bytes = len(stored.encode("utf-8"))
     code_units = len(stored.encode("utf-16-le")) // 2
@@ -251,15 +345,15 @@ def verify_large(page, browser, device, url, temp):
         expect(dialog.get_by_role("heading", name="架空の過去問 075 第1回")).to_be_visible()
 
     elapsed("Find a round and open spoiler-free input", open_last_run)
-    elapsed("Reveal 35 question fields", lambda: dialog.get_by_role("button",name="丸つけ後の詳細を表示").click())
-    assert dialog.locator('[name="missed"]').count() == 35
+    elapsed("Reveal 5 major-only fields", lambda: dialog.get_by_role("button",name="丸つけ後の詳細を表示").click())
+    assert dialog.locator('[name="missed"]').count() == 5
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
     assert dialog.evaluate("node => node.scrollWidth <= node.clientWidth + 1")
     close(dialog)
     elapsed("Render analytics for 94 attempts", lambda: go(page,"analytics"))
     expect(page.get_by_role("heading",name="紙の演習の単元別集計")).to_be_visible()
-    elapsed("Render review for 466 candidates", lambda: go(page,"review"))
-    assert page.locator("#main .row").count() >= 466
+    elapsed("Render review for 451 candidates", lambda: go(page,"review"))
+    assert page.locator("#main .row").count() >= 451
 
     cdp.send("Emulation.setCPUThrottlingRate", {"rate": 1})
     page.locator("#topbar").get_by_role("button",name="設定").click()
@@ -315,6 +409,7 @@ def verify_large(page, browser, device, url, temp):
 
     fresh = browser.new_context(**device)
     restored_page = fresh.new_page()
+    restored_page.clock.set_fixed_time("2026-12-12T12:00:00Z")
     restored_page.goto(url)
     wait_worker(restored_page)
     dialog = restore(restored_page,exported)
@@ -331,13 +426,22 @@ def verify_large(page, browser, device, url, temp):
     expect(dialog).not_to_be_visible()
     records = state(restored_page)["practices"]
     assert len(records) == 95 and records[-1]["score"] == 0
-    print("PASS full backup/restore to a fresh browser, then successful offline zero-point record")
+    go(restored_page,"review")
+    restored_page.get_by_role("button",name="自動計画を作成・見直す").click()
+    expect(dialog.get_by_role("heading",name="今日から7日後までの学習計画")).to_be_visible()
+    submit(dialog,"この計画を反映")
+    assert any(p.get("auto") for p in state(restored_page)["plans"])
+    go(restored_page,"home")
+    restored_page.locator("#next-action").get_by_role("button",name="学習開始").click()
+    expect(dialog.get_by_role("heading",name="学習中")).to_be_visible()
+    print("PASS restored backup, offline zero-point record, planning and focus start with 96 registered rounds and 624 reference sections")
     fresh.close()
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--previous", default="4f179da", help="v1.1.0 Git revision for the service-worker check")
+    parser.add_argument("--previous", default="999d936", help="v1.4.0 Git revision for the service-worker check")
+    parser.add_argument("--upgrade-only",action="store_true",help="Only check the upgrade and existing data")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright:
         temp = Path(directory)
@@ -356,7 +460,9 @@ def main():
             page.on("pageerror", lambda error: errors.append(str(error)))
             try:
                 verify_update(page,site,args.previous,url)
-                verify_large(page,browser,device,url,temp)
+                if not args.upgrade_only:
+                    verify_template_update(page,temp)
+                    verify_large(page,browser,device,url,temp)
                 assert not errors, errors
             finally:
                 browser.close()

@@ -181,3 +181,11 @@ form[data-form="paper"] > .actions {
   position:sticky; bottom:0; z-index:1; border-top:1px solid var(--line);
   margin-top:0; padding:8px 0; background:var(--surface);
 }
+.focus-card { border-left:4px solid var(--accent); display:grid; gap:7px; padding:15px 16px }
+.focus-card h2 { font-size:clamp(1.1rem,4.6vw,1.65rem); overflow-wrap:anywhere }
+.focus-card .btn { justify-self:start }
+.focus-card .focus-meta, .focus-target { color:var(--muted); font-size:.85rem }
+.focus-card details { margin:0 }
+.focus-card summary { min-height:44px }
+
+.focus-card h2, .focus-target { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden }

@@ -1,5 +1,6 @@
+import { ACTIVITIES } from './timing.mjs';
 import { escape as e, today, TYPES, CAUSES, ABILITY, STAGES } from './core.mjs';
-import { input, text, select, check, grid, form, btn, MODE, ATTEMPT, dec, summaryDate, empty } from './ui.mjs';
+import { aidField, input, text, select, check, grid, form, btn, MODE, ATTEMPT, dec, summaryDate, empty } from './ui.mjs';
 import { REPORTS, reportText } from './views.mjs';
 
 const required = 'required maxlength="200"';
@@ -24,6 +25,7 @@ export function practiceForm(state,r={}) {
       input('年度','year',r.year,'number','min="1900" max="2200"'), select('試行','attempt',Object.entries(ATTEMPT),r.attempt??'first'),
       input('出題単元','unit',r.unit,'text','maxlength="200"'), input('解答時間（分）','minutes',r.minutes||'','number','min="0" max="1440" step="any"'),
       select('主な失点原因','cause',optional(CAUSES),r.cause??''), check('時間不足','shortage',r.shortage))}
+      ${aidField(r)}
       ${input('誤答番号（空白・読点・連番）','wrong',r.wrong,'text','maxlength="2000" placeholder="例：2 4-6 3(2)"')}
       ${text('大問・小問の得点（番号｜得点｜満点｜単元、1行1問）','details',r.details?.map(d=>[d.number,d.score,d.max,d.unit].join('｜')).join('\n'),'placeholder="例：2(1)｜5｜10｜力学"')}
       ${text('メモ','note',r.note)}</div></details>
@@ -41,6 +43,7 @@ export function bookForm(state,r={}) {
     input('版','edition',r.edition,'text','maxlength="200"'),input('単元','unit',r.unit,'text','maxlength="200"'),
     input('ページ','pages',r.pages,'text','maxlength="200"'))+
     input('問題番号を一括追加','numbers','','text','maxlength="2000" placeholder="例：1-20, 例題A"')+
+    check('同じ単元の補強でこの教材を優先する','preferred',r.preferred)+
     select('関連教材','linked',[['','関連なし'],...state.books.filter(b=>b.id!==r.id).map(b=>[b.id,b.title])],r.linked??''),{id:r.id});
 }
 export function bookProgress(state,b,weakOnly=false) {
@@ -68,7 +71,7 @@ export function reviewForm(state,r={}) {
 export function planForm(r={}) {
   return form('plan', input('取り組むこと','title',r.title,'text',required)+
     grid(input('日付','date',r.date??today(),'date','required'),input('予定時間（分）','minutes',r.minutes??25,'number','required min="0" max="720"'))+
-    text('理由・メモ','reason',r.reason),{id:r.id});
+    text('理由・メモ','reason',r.reason)+check('この予定を固定する','locked',Boolean(r.locked || r.auto)),{id:r.id});
 }
 export function universityForm(r={}) {
   const lines = rows => rows?.map(w=>`${w.subject}｜${w.rawMax}｜${w.points}`).join('\n');
@@ -93,7 +96,7 @@ export function settingsForm(state) {
     '<details><summary>科目と満点・タイマーの編集</summary>'+form('subjects',
       text('科目｜満点｜タイマー（分）、1行1科目','subjects',s.subjects.map(x=>[x.name,x.max,x.minutes].join('｜')).join('\n'))+
       '<small>初期値の英語リスニング30分は音声演習向けです。試験全体の時間は受験案内を確認してください。</small>')+'</details>'+
-    `<div class="section"><h3>データのバックアップ</h3><p><small>記録はこのブラウザに保存されます。ブラウザのデータ消去などで失われる場合があります。機種やブラウザを移る前にJSONを保存してください。</small></p>
+    `<div class="section actions">${btn('学習時間・段階を設定','study-settings')}</div><div class="section"><h3>データのバックアップ</h3><p><small>記録はこのブラウザに保存されます。ブラウザのデータ消去などで失われる場合があります。機種やブラウザを移る前にJSONを保存してください。</small></p>
       <div class="actions section">${btn('JSONを保存','export')}${btn('JSONを復元','import')}${btn('演習CSVを保存','csv')}</div></div>`;
 }
 export function autoPicker(state,demo) {
@@ -147,7 +150,12 @@ export function timerForm(state, exam=false) {
       `<div class="row"><div>${e(s.subject)} <small>${summaryDate(s.date)} · ${dec(s.minutes)} 分</small></div><div class="actions">${btn('編集','session',s.id)}${btn('削除','delete-session',s.id,'danger ghost')}</div></div>`).join('') || empty('記録がありません。','clock')}</details>`;
 }
 export function sessionForm(state,r={}) {
-  return form('session',subjectInput(state,r.subject)+grid(input('学習日','date',r.date??today(),'date','required'),
-    input('学習時間（分）','minutes',r.minutes,'number','required min="0.01" max="1440" step="any"')),
+  const date = r.date ?? today();
+  const plans = state.plans.filter(plan=>plan.date===date || plan.id===r.planId);
+  return form('session',subjectInput(state,r.subject)+grid(input('学習日','date',date,'date','required'),
+    input('学習時間（分）','minutes',r.minutes,'number','required min="0.01" max="1440" step="any"'))+
+    '<details><summary>時間の用途（任意）</summary>'+select('個別に計測した内容','activity',[['','指定なし'],...ACTIVITIES],r.activity??'')+
+      '<small>この内容だけを計測した場合に選びます。合計時間は指定なしで保存してください。</small></details>'+
+    (plans.length ? select('同じ日の学習計画（任意）','planId',[['','関連なし'],...plans.map(p=>[p.id,p.title])],r.planId??'') : ''),
     {id:r.id,actions:r.finish ? '<input type="hidden" name="finish" value="1">' : ''});
 }

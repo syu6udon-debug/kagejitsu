@@ -22,7 +22,7 @@ const question = q => fields(q, 'number answerNumbers points unit grading refere
   optional(q.answerNumbers, a => list(a, v => label(v, 40), 1, 30) && distinct(a, v => v)) &&
   optional(q.points, points) && optional(q.unit, label) && optional(q.grading, rule) && optional(q.references, refs) &&
   optional(q.correctAnswers, a => list(a, v => label(v, 80), 1, 30) && Boolean(q.answerNumbers && q.answerNumbers.length === a.length));
-const section = s => fields(s, 'number points field grading references questions') && label(s.number, 40) && points(s.points) && label(s.field) &&
+const section = s => fields(s, 'number points field grading references questions') && label(s.number, 40) && points(s.points) && optional(s.field,label) &&
   optional(s.grading, rule) && optional(s.references, refs) &&
   optional(s.questions, q => list(q, question, 1, 100) && distinct(q, item => item.number));
 const sections = rows => list(rows, section, 1, 50) && distinct(rows, s => s.number) &&
@@ -37,11 +37,11 @@ function validChoices(groups, sections) {
     return true;
   }, 2, 50) && integer(g.count, 1, g.sections.length - 1), 1, 25);
 }
-const run = r => fields(r, 'round additive sections choiceGroups') && integer(r.round, 1, 999) &&
-  optional(r.additive, x => typeof x === 'boolean') && sections(r.sections) && validChoices(r.choiceGroups, r.sections);
 const source = s => fields(s, 'description status') && label(s.description, 500) && ['verified', 'unverified', 'fictional'].includes(s.status);
-const template = t => fields(t, 'id title publisher year subject type mode source runs') && code(t.id) && label(t.title, 150) &&
-  label(t.publisher) && integer(t.year, 1900, 2200) && label(t.subject) && TYPES.includes(t.type) &&
+const run = r => fields(r, 'round additive sections choiceGroups source') && integer(r.round, 1, 999) &&
+  optional(r.additive, x => typeof x === 'boolean') && sections(r.sections) && validChoices(r.choiceGroups, r.sections) && optional(r.source,source);
+const template = t => fields(t, 'id title publisher year subject type mode source runs curriculum') && code(t.id) && label(t.title, 150) &&
+  optional(t.curriculum, value=>['new','old','unknown'].includes(value)) && label(t.publisher) && integer(t.year, 1900, 2200) && label(t.subject) && TYPES.includes(t.type) &&
   ['common', 'secondary'].includes(t.mode) && source(t.source) && list(t.runs, run, 1, 50) && distinct(t.runs, r => r.round);
 const outlineSection = s => fields(s, 'id title unit pages problems') && code(s.id) && label(s.title) && optional(s.unit, label) &&
   optional(s.pages, range) && optional(s.problems, p => list(p, r => range(r) || label(r, 80), 1, 100));
@@ -64,9 +64,23 @@ export function importBatch(data, kind) {
   return values;
 }
 
-export function paperSnapshot(template, { round, additive, sections, choiceGroups }) {
+export function mergeTemplate(previous, incoming) {
+  if (!previous) return incoming;
+  if (['year','subject','type','mode'].some(key=>previous[key]!==incoming[key])) {
+    throw Error(`「${incoming.title}」の年度・科目・区分・モードを変更する場合は、別の教材IDを使用してください。`);
+  }
+  const updates = new Map(incoming.runs.map(run=>[run.round,run]));
+  const retained = previous.runs.filter(run=>!updates.has(run.round))
+    .map(run=>({...run,source:run.source ?? previous.source}));
+  const merged = {...incoming,...(incoming.curriculum===undefined && previous.curriculum!==undefined && {curriculum:previous.curriculum}),runs:[...retained,...incoming.runs].sort((a,b)=>a.round-b.round)};
+  if (!template(merged)) throw Error('更新後の教材が上限の50回を超えます。別の教材IDを使用してください。');
+  return merged;
+}
+
+export function paperSnapshot(template, { round, additive, sections, choiceGroups, source }) {
+  const unverified = (source ?? template.source)?.status==='unverified';
   return {
-    templateId: template.id, round, additive: additive === true, ...(choiceGroups && { choiceGroups }),
+    templateId: template.id, round, additive: additive === true, ...(unverified && {unverified:true}), ...(template.curriculum && {curriculum:template.curriculum}), ...(choiceGroups && { choiceGroups }),
     sections: sections.map(s => ({
       ...s,
       ...(s.questions && { questions: s.questions.map(({correctAnswers, ...question}) => question) }),
@@ -85,7 +99,7 @@ export const errorOptions = s => s.questions ?? [{ number: '', references:s.refe
 export const errorKey = (sectionIndex, questionIndex) => `${sectionIndex}:${questionIndex}`;
 const fixed = q => q.grading?.kind === 'fixed' && q.points !== undefined && (q.answerNumbers?.length ?? 1) === 1;
 function canCalculateLoss(paper, indices) {
-  return paper.additive && indices.every(i => {
+  return !paper.unverified && paper.additive && indices.every(i => {
     const s = paper.sections[i];
     return (!s.grading || s.grading.kind === 'fixed') && s.questions?.every(fixed) && sum(s.questions.map(q => q.points)) === s.points;
   });
@@ -97,8 +111,8 @@ function errorAt(paper, key) {
   return {
     key,
     number: question.number ? `${section.number} / ${question.number}` : section.number,
-    unit: question.unit ?? '',
-    references: question.number ? [...(question.references ?? []), ...(section.references ?? [])] : (section.references ?? []),
+    unit: paper.unverified ? '' : question.unit ?? '',
+    references: paper.unverified ? [] : question.number ? [...(question.references ?? []), ...(section.references ?? [])] : (section.references ?? []),
   };
 }
 export const paperError = (paper, key) => paper.missed.includes(key) ? errorAt(paper, key) : null;
@@ -121,9 +135,9 @@ export function migratePaper(paper) {
 const validScore = (n, max) => n === null || points(n, 0, max);
 export function validatePaper(paper) {
   const s = paper?.sections;
-  if (!fields(paper, 'templateId round additive sections choiceGroups selected scores missed confirmed manualScore') || !code(paper.templateId) ||
+  if (!fields(paper, 'templateId round additive sections choiceGroups selected scores missed confirmed manualScore unverified curriculum') || !code(paper.templateId) ||
       !integer(paper.round, 1, 999) || typeof paper.additive !== 'boolean' || !sections(s) ||
-      !validChoices(paper.choiceGroups, s) || !list(paper.selected, number => label(number, 40), 0, 50) ||
+      !optional(paper.curriculum,value=>['new','old','unknown'].includes(value)) || !optional(paper.unverified,value=>value===true) || !validChoices(paper.choiceGroups, s) || !list(paper.selected, number => label(number, 40), 0, 50) ||
       typeof paper.confirmed !== 'boolean' || !Array.isArray(paper.scores) || paper.scores.length !== s.length ||
       !paper.scores.every((n, i) => validScore(n, s[i].points)) ||
       !list(paper.missed, x => typeof x === 'string', 0, 550)) throw Error('大問別得点または誤答の形式が正しくありません。');
@@ -158,7 +172,7 @@ export function paperResult(paper) {
   }
   const hasAllSections = indices.every(i => sectionScores[i] !== null);
   const subtotal = hasAllSections ? sum(indices.map(i => sectionScores[i])) : null;
-  const score = manualScore ?? subtotal;
+  const score = manualScore ?? (paper.unverified ? null : subtotal);
   const conflictingConfirmation = paper.confirmed && !missed.size &&
     ((score !== null && score < max) || indices.some(i => scores[i] !== null && scores[i] < sections[i].points));
   return { indices, score, max, sectionScores, subtotal, eligible, useInferred, conflictingConfirmation };
@@ -167,7 +181,7 @@ export function paperResult(paper) {
 export function paperUnitStats(records) {
   const units = new Map();
   for (const { paper, subject, attempt } of records) {
-    if (!paper) continue;
+    if (!paper || paper.unverified) continue;
     const result = paperResult(paper);
     const confirmed = paper.confirmed && !result.conflictingConfirmation;
     const missed = new Set(paper.missed);
@@ -175,9 +189,10 @@ export function paperUnitStats(records) {
       paper.sections[i].questions?.forEach((question, j) => {
         const wrong = missed.has(errorKey(i,j));
         if (!question.unit || (!confirmed && !wrong)) return;
-        const key = JSON.stringify([subject, question.unit, attempt]);
+        const curriculum=paper.curriculum??'unknown';
+        const key = JSON.stringify([subject, question.unit, attempt,curriculum]);
         const row = units.get(key) ?? {
-          subject, unit: question.unit, attempt, errors: 0, count: 0, confirmedErrors: 0, loss: 0, lossCount: 0,
+          subject, unit: question.unit, attempt, curriculum, errors: 0, count: 0, confirmedErrors: 0, loss: 0, lossCount: 0,
         };
         if (wrong) row.errors++;
         if (confirmed) {

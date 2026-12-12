@@ -1,3 +1,5 @@
+import { ACTIVITIES } from './timing.mjs';
+import { proposalsForDay, FOCUS } from './study-plan.mjs';
 import { migratePaper, validatePaper, paperResult, validTemplates, validOutline } from './paper.mjs';
 
 export const SUBJECTS = [
@@ -53,10 +55,11 @@ export function expandNumbers(raw) {
   }
   return [...result];
 }
+export const hasComparableScore = row => Number.isFinite(row.score) && !row.paper?.unverified;
 export function conversion(state, university) {
   function section(weights, mode) {
     const entries = weights.map(({ subject, points, rawMax }) => {
-      const row = latest(state, subject, mode, r => r.score !== null && (mode !== 'secondary' || (r.university === university.name &&
+      const row = latest(state, subject, mode, r => hasComparableScore(r) && (mode !== 'secondary' || (r.university === university.name &&
         (!university.department || r.department === university.department) && (!university.method || r.method === university.method))));
       return { subject, points, available: Boolean(row && row.max === rawMax), value: row?.max === rawMax ? row.score / rawMax * points : null, estimated: Boolean(row?.estimated) };
     });
@@ -98,48 +101,7 @@ export function unitStats(state, rows = state.practices) {
   }
   return [...units.values()].sort((a, b) => a.score / a.max - b.score / b.max);
 }
-export function proposals(state, date = today()) {
-  const result = [];
-  let budget = Math.max(0, state.settings.budget - state.plans.filter(p => p.date === date).reduce((s, p) => s + p.minutes, 0) -
-    state.sessions.filter(s => s.date === date).reduce((sum, s) => sum + s.minutes, 0));
-  const add = (title, reason, duration) => {
-    if (budget < 5 || state.plans.some(p => p.date === date && p.title === title)) return;
-    const minutes = Math.min(duration, budget);
-    budget -= minutes;
-    result.push({ title, reason, minutes, date });
-  };
-  const due = dueReviews(state, date);
-  if (due.length) add('期限が来た問題を復習', `復習期限を迎えた問題が ${due.length} 件あります。`, Math.min(25, due.length * 5));
-  const mode = state.settings.mode;
-  const university = state.universities[0];
-  const weights = (mode === 'common' ? university?.weights : university?.secondary) ?? [];
-  const distance = daysUntil(mode === 'common' ? EXAM_FIRST : university?.date || '', date);
-  const weakness = unitStats(state, state.practices.filter(r => r.mode === mode));
-  const subjects = new Set([...state.settings.subjects.map(s => s.name), ...state.practices.filter(r => r.mode === mode).map(r => r.subject)]);
-  const ranked = [...subjects].map(subject => {
-    const row = latest(state, subject, mode, r => r.score !== null);
-    const gap = row ? Math.max(0, (targetFor(state, subject, mode) ?? pct(row.score, row.max)) - pct(row.score, row.max)) : 0;
-    const unit = weakness.find(r => r.subject === subject && r.score < r.max && r.count >= 2);
-    const stale = row ? Math.max(0, Math.min(14, daysUntil(date, row.date))) : 14;
-    const errors = activeReviews(state, date).filter(r => r.subject === subject && r.history.at(-1)?.result !== '○' && daysUntil(date, r.history.at(-1)?.date) <= 7);
-    const weight = weights.find(w => w.subject === subject)?.points ?? 0;
-    const priority = (gap + (unit ? 15 : 0) + Math.min(15, errors.length * 4)) * (1 + Math.min(2, weight / 100)) + stale;
-    return { subject, row, gap, unit, stale, errors, weight, priority };
-  }).sort((a, b) => b.priority - a.priority);
-  for (const item of ranked) {
-    if (result.length >= 3 || item.priority < 7) break;
-    const reason = [
-      item.gap > 0 && `目標まで ${Math.round(item.gap * 10) / 10} ポイント`,
-      item.unit && `${item.unit.unit}で失点あり（${item.unit.count}件）`,
-      item.errors.length > 0 && `直近7日の未克服 ${item.errors.length} 問`,
-      item.stale >= 7 && (item.row ? '演習記録から7日以上経過' : '演習記録なし'),
-      item.weight > 0 && `第1志望の配点 ${item.weight} 点`,
-      distance >= 0 && distance <= 14 && `試験まで ${distance} 日`,
-    ].filter(Boolean).join('・');
-    add(`${item.subject}${item.unit ? '｜' + item.unit.unit : 'の演習'}`, reason, distance >= 0 && distance <= 14 ? 20 : 25);
-  }
-  return result;
-}
+export const proposals = (state, date = today()) => proposalsForDay(state,date);
 export const timerElapsed = (timer, now = Date.now(), cap = true) => {
   const elapsed = timer.elapsed + (timer.started === null ? 0 : Math.max(0, now - timer.started));
   return cap && timer.limit ? Math.min(timer.limit, elapsed) : elapsed;
@@ -212,6 +174,14 @@ function paperScore(row) {
   const result = paperResult(validatePaper(row.paper));
   return row.max === result.max && row.score === result.score;
 }
+function planMetadata(value) {
+  return object(value) && ['practice','short','review','reinforce'].includes(value.kind) &&
+    (value.subject===undefined || name(value.subject)) &&
+    (value.bookId===undefined || name(value.bookId)) && (value.sectionId===undefined || name(value.sectionId)) && (value.unit===undefined || name(value.unit)) &&
+    (value.reviewIds===undefined || arr(value.reviewIds, name, 5) && unique(value.reviewIds, x=>x)) &&
+    (value.run===undefined || object(value.run) && name(value.run.templateId) && int(value.run.round,1,999) &&
+      ['first','redo'].includes(value.run.attempt));
+}
 export function validateState(data) {
   const check = (condition, label) => { if (!condition) throw Error(label + 'の形式が正しくありません。'); };
   check(object(data) && [1, 2, 3].includes(data.version), 'バックアップのバージョン');
@@ -229,29 +199,40 @@ export function validateState(data) {
     int(s.budget, 0, 720) && object(s.targets) && Object.entries(s.targets).every(([k, v]) => /^(common|secondary):.+/.test(k) && num(v, 0, 100)) &&
     arr(s.subjects, row => object(row) && name(row.name) && num(row.max, 1) && int(row.minutes, 1, 600), 100) &&
     s.subjects.length && unique(s.subjects, row => row.name), '設定');
+  check(s.focusLimit===undefined || (object(s.focusLimit)&&date(s.focusLimit.date)&&int(s.focusLimit.minutes,0,720)), '今日の学習時間');
+  check(s.focusAuto===undefined || typeof s.focusAuto==='boolean', '当日の自動計画設定');
+  check(data.focusDay===undefined || date(data.focusDay), '当日の計画生成日');
+  check(s.weeklyMinutes===undefined || (arr(s.weeklyMinutes,n=>int(n,0,720),7) && s.weeklyMinutes.length===7), '曜日別の学習時間');
+  check(s.stages===undefined || (arr(s.stages,r=>object(r) && date(r.start) && Object.hasOwn(FOCUS,r.focus),4) &&
+    s.stages.length===4 && s.stages.every((r,i)=>i===0 || s.stages[i-1].start<r.start)), '学習段階の日程');
+  check(s.reservedRuns===undefined || (arr(s.reservedRuns,r=>str(r,84)&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}:[1-9]\d{0,2}$/.test(r),25000) &&
+    unique(s.reservedRuns,r=>r)), '本番直前用の試験回');
   check(rows(data.practices, r => date(r.date) && timestamp(r.created) && mode(r.mode) && r.mode !== 'shared' &&
-    TYPES.includes(r.type) && name(r.subject) && name(r.title) && (r.paper === undefined ? score(r) : paperScore(r)) && ['first', 'redo'].includes(r.attempt) &&
+    (r.aid===undefined || ['solo','help'].includes(r.aid)) && (r.answerKeyId===undefined || name(r.answerKeyId)) &&
+    TYPES.includes(r.type) && name(r.subject) && name(r.title) && (r.paper === undefined ? score(r) : paperScore(r)) && ['first', 'redo'].includes(r.attempt) && (r.planId===undefined || name(r.planId)) &&
     ['year', 'unit', 'cause', 'note', 'wrong', 'university', 'department', 'method', 'ability', 'stage', 'essay'].every(k => str(r[k])) &&
     typeof r.estimated === 'boolean' && typeof r.shortage === 'boolean' && num(r.minutes, 0, 1440) &&
     arr(r.details, d => score(d) && name(d.number) && str(d.unit, 200), 500) && unique(r.details, d => d.number)), '演習記録');
-  check(rows(data.books, r => name(r.title) && name(r.subject) && str(r.edition) && str(r.unit, 200) && str(r.pages) &&
+  check(rows(data.books, r => (r.preferred===undefined || typeof r.preferred==='boolean') && name(r.title) && name(r.subject) && str(r.edition) && str(r.unit, 200) && str(r.pages) &&
     str(r.linked, 200) && (r.outline === undefined || validOutline(r.outline)) && arr(r.numbers, x => str(x, 80) && Boolean(x), 5000) && unique(r.numbers, x => x)), '教材');
   check(unique(data.books.filter(r => r.outline), r => r.outline.id), '参考書ID');
   check(rows(data.reviews, r => name(r.title) && name(r.subject) && str(r.unit, 200) && name(r.number) &&
     str(r.bookId, 200) && str(r.practiceId, 200) && (r.paperKey === undefined || (str(r.paperKey, 10) && /^\d+:\d+$/.test(r.paperKey))) && mode(r.mode) && typeof r.carry === 'boolean' &&
-    int(r.step, 0, 4) && (r.due === '' || date(r.due)) && arr(r.history, h => object(h) && date(h.date) && ['×', '△', '○'].includes(h.result))), '復習');
+    int(r.step, 0, 4) && (r.due === '' || date(r.due)) && arr(r.history, h => object(h) && date(h.date) && ['×', '△', '○'].includes(h.result) && (h.planId===undefined || name(h.planId)))), '復習');
   const practiceIds = new Set(data.practices.map(row => row.id));
   const bookNumbers = new Map(data.books.map(book => [book.id, new Set(book.numbers)]));
   check(data.reviews.every(r => (!r.bookId || bookNumbers.get(r.bookId)?.has(r.number)) &&
     (!r.practiceId || practiceIds.has(r.practiceId))), '復習の参照');
-  check(rows(data.plans, r => date(r.date) && name(r.title) && int(r.minutes, 0, 720) && str(r.reason) && typeof r.done === 'boolean'), '学習計画');
-  check(rows(data.sessions, r => date(r.date) && name(r.subject) && num(r.minutes, 0.01, 1440)), '学習時間');
+  check(rows(data.plans, r => date(r.date) && name(r.title) && int(r.minutes, 0, 720) && str(r.reason) && typeof r.done === 'boolean' &&
+    (r.startedAt===undefined || timestamp(r.startedAt)) && (r.deferredOn===undefined || date(r.deferredOn)) &&
+    (r.completedOn===undefined || date(r.completedOn)) && (r.completedNote===undefined || str(r.completedNote,300)) && (r.locked===undefined || typeof r.locked==='boolean') && (r.auto===undefined || planMetadata(r.auto))), '学習計画');
+  check(rows(data.sessions, r => (r.activity===undefined || ACTIVITIES.some(([key])=>key===r.activity)) && date(r.date) && name(r.subject) && num(r.minutes, 0.01, 1440) && (r.planId===undefined || name(r.planId))), '学習時間');
   check(rows(data.universities, r => name(r.name) && str(r.department) && str(r.method) && (r.date === '' || date(r.date)) &&
     (r.target === null || num(r.target)) && weights(r.weights) && weights(r.secondary)), '志望校');
   check(rows(data.keys, () => true), '正答データ');
   data.keys.forEach(validateKey);
   check(data.timer === null || (object(data.timer) && name(data.timer.subject) && num(data.timer.limit, 0, 36000000) &&
-    num(data.timer.elapsed, 0, 8640000000000000) && (data.timer.started === null || timestamp(data.timer.started)) && date(data.timer.date)), 'タイマー');
+    num(data.timer.elapsed, 0, 8640000000000000) && (data.timer.started === null || timestamp(data.timer.started)) && date(data.timer.date) && (data.timer.planId===undefined || name(data.timer.planId))), 'タイマー');
   return data;
 }
 export const escape = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
@@ -263,6 +244,6 @@ export function csv(practices) {
   return '\uFEFF' + [
     ['演習日', 'モード', '科目', '教材・試験名', '区分', '年度', '試行', '得点', '満点', '推定', '単元', '解答分', '失点原因', 'メモ'],
     ...ordered(practices).map(r => [r.date, r.mode === 'common' ? '共通テスト' : '二次試験', r.subject, r.title, r.type, r.year,
-      r.attempt === 'first' ? '初見' : '解き直し', r.score, r.max, r.estimated ? '推定' : '', r.unit, r.minutes, r.cause, r.note]),
+      r.attempt === 'first' ? '初見' : '解き直し', r.score, r.max, r.paper?.unverified ? '配点未確認' : r.estimated ? '推定' : '', r.unit, r.minutes, r.cause, r.note]),
   ].map(row => row.map(cell).join(',')).join('\r\n');
 }

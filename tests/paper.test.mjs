@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { defaultState, validateState, conversion, unitStats } from '../core.mjs';
-import { importBatch, paperSnapshot, paperResult, validatePaper, paperUnitStats, selectedErrors, referenceSuggestions } from '../paper.mjs';
+import { importBatch, mergeTemplate, paperSnapshot, paperResult, validatePaper, paperUnitStats, selectedErrors, referenceSuggestions } from '../paper.mjs';
 
 const fixture = kind => JSON.parse(readFileSync(new URL(`../templates/${kind}.json`,import.meta.url)));
 const [template] = importBatch(fixture('practice-templates'),'practice-templates');
@@ -109,7 +109,7 @@ test('v1 and v2 backup migration retains records, including old numeric zero and
   assert.deepEqual(validateState(old),{...old,version:3,practiceTemplates:[]});
   assert.equal(old.version,1);
 
-  const {selected, ...snapshot}=paper(0,{missed:['0:0'],confirmed:true,manualScore:0});
+  const {selected, curriculum, ...snapshot}=paper(0,{missed:['0:0'],confirmed:true,manualScore:0});
   const record={
     id:'v2', title:'架空の記録', subject:'物理', mode:'common', type:'その他', score:0, max:20,
     date:'2026-12-01', created:1, attempt:'first', estimated:false, shortage:false, minutes:0, details:[],
@@ -130,4 +130,32 @@ test('unscored paper rows do not become zero in conversion and legacy stats sepa
   assert.equal(conversion(state,university).common.complete,false);
   const rows=['first','redo'].map(attempt=>({subject:'物理',score:1,max:2,unit:'架空単元',attempt}));
   assert.deepEqual(unitStats(state,rows).map(r=>r.attempt),['first','redo']);
+});
+
+test('partial re-import preserves omitted rounds and their provenance',()=>{
+  const previous=fixture('practice-templates').templates[0];
+  previous.source={status:'unverified',description:'架空の保留中'};
+  const fresh=fixture('practice-templates').templates[0];
+  fresh.runs=fresh.runs.slice(0,1);
+  fresh.source={status:'verified',description:'架空の確認済み'};
+  const merged=mergeTemplate(previous,fresh);
+  assert.deepEqual(merged.runs.map(r=>r.round),[1,2,3]);
+  assert.equal(paperSnapshot(merged,merged.runs[1]).unverified,true);
+  assert.equal(paperSnapshot(merged,merged.runs[0]).unverified,undefined);
+  assert.throws(()=>mergeTemplate(previous,{...fresh,year:2027}),/別の教材ID/);
+});
+
+test('unverified allocations never infer points, loss or unit and retain a manually entered zero',()=>{
+  const source={...template,source:{status:'unverified',description:'架空'}};
+  const snapshot={...paperSnapshot(source,source.runs[0]),selected:[],scores:[6,10],missed:['0:0'],
+    confirmed:true,manualScore:null};
+  assert.equal(paperResult(validatePaper(snapshot)).score,null);
+  assert.equal(paperResult(snapshot).eligible,false);
+  assert.equal(paperResult({...snapshot,manualScore:0}).score,0);
+  assert.deepEqual(paperUnitStats([{paper:snapshot,subject:'物理',attempt:'first'}]),[]);
+  assert.equal(selectedErrors(snapshot)[0].unit,'');
+  assert.deepEqual(selectedErrors(snapshot)[0].references,[]);
+  const state=defaultState();
+  state.practices=[{paper:snapshot,subject:'物理',mode:'common',score:0,max:20,date:'2026-12-12'}];
+  assert.equal(conversion(state,{weights:[{subject:'物理',rawMax:20,points:30}],secondary:[]}).common.complete,false);
 });

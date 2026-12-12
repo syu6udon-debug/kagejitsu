@@ -38,3 +38,7 @@ const decimal = new Intl.NumberFormat('ja-JP', { maximumFractionDigits: 2 });
 export const dec = n => decimal.format(n);
 export const summaryDate = date => date ? date.replaceAll('-', '/') : '未設定';
 export const compactDate = date => date ? date.slice(5).replace('-', '/') : '';
+
+export const aidField = row => select('解答時の状況（任意）','aid',[
+  ['','未記録'],['solo','すべて自力で解答'],['help','ヒント・解説を参照して解答'],
+],row?.aid??'');

@@ -1,0 +1,28 @@
+{
+  "kind": "reference-books",
+  "version": 1,
+  "books": [
+    {
+      "id": "fictional-reference-physics",
+      "title": "架空の物理参考書",
+      "subject": "物理",
+      "edition": "見本版",
+      "publisher": "架空出版社",
+      "chapters": [
+        {
+          "title": "第1章 力学",
+          "pages": {"from": 10, "to": 25},
+          "sections": [
+            {
+              "id": "motion",
+              "title": "第1節 運動の法則",
+              "unit": "運動方程式",
+              "pages": {"from": 12, "to": 19},
+              "problems": [{"from": 1, "to": 5}, "例題A"]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

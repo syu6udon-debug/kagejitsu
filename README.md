@@ -2,6 +2,14 @@
 
 *Unleash Your Hidden Potential.* — 2027年度大学入試に向けた、個人用の演習・弱点・復習管理PWA。
 
+## v1.5.1 Stabilization
+
+- 起動時の自動計画を有効にしていると、JSTで日付が変わった後に、その日の自動予定を最新の記録で確認します。過去の未着手予定は「復習・計画」の「過去の未実施予定」で確認できます。
+- 短時間演習は設定済みの参考書から使える対象を選びます。本番形式では、NEXT ACTIONから設定した制限時間の試験タイマーを使えます。
+- **設定**でJSONの最終出力操作を確認できます。ファイルが保存されたかは、ダウンロード先で確認してください。
+
+[操作ガイド](FOCUS-GUIDE.md) · [v1.5.1の検証結果](RELEASE-REVIEW.md#version-151-stabilization)
+
 ## v1.5.0 Adaptive Learning
 
 **初回に「復習・計画 → 学習時間・段階を設定」で曜日別の時間を保存すれば、翌朝からはホームの「学習開始」で始められます。** 既に設定している場合はそのまま使えます。休みの日は0分にします。
@@ -23,7 +31,7 @@
 
 ## Focus Mode
 
-ホーム最上部の **NEXT ACTION** から、次の課題を1件ずつ開始できます。最初に曜日別の学習時間を設定すると、予定がない日はその日分だけを補完します。次に進むタイミングは自分で選べます。[Focus Mode 操作ガイド](FOCUS-GUIDE.md)
+ホーム最上部の **NEXT ACTION** から、次の課題を1件ずつ開始できます。曜日別の学習時間を設定すると、必要な日に当日分を補完し、事前の予定も最新の記録で見直せます。次に進むタイミングは自分で選べます。[Focus Mode 操作ガイド](FOCUS-GUIDE.md)
 
 ## 自動で学習計画を作る
 
@@ -99,7 +107,7 @@ python3 -m http.server 8765 --bind 127.0.0.1
 node --test tests/*.test.mjs
 # HTTPサーバー起動後
 CHROMIUM_BIN=/usr/bin/chromium python3 tests/browser.py
-# 大量データ・容量超過・v1.4.0からの更新を確認（テスト用HTTPサーバーも起動）
+# 大量データ・容量超過・v1.5.0からの更新を確認
 CHROMIUM_BIN=/usr/bin/chromium python3 -B tests/release.py
 # Git履歴のあるチェックアウトで、他の旧版からの更新のみを確認
 python3 -B tests/release.py --previous a941e8b --upgrade-only

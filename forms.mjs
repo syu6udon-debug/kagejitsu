@@ -1,5 +1,5 @@
 import { ACTIVITIES } from './timing.mjs';
-import { escape as e, today, TYPES, CAUSES, ABILITY, STAGES } from './core.mjs';
+import { escape as e, today, daysUntil, TYPES, CAUSES, ABILITY, STAGES } from './core.mjs';
 import { aidField, input, text, select, check, grid, form, btn, MODE, ATTEMPT, dec, summaryDate, empty } from './ui.mjs';
 import { REPORTS, reportText } from './views.mjs';
 
@@ -89,7 +89,13 @@ export function targetsForm(state) {
     text('共通テスト（科目｜目標得点率）','common',display('common'),'placeholder="例：物理｜85"')+
     text('二次試験（科目｜目標得点率）','secondary',display('secondary')));
 }
-export function settingsForm(state) {
+export function backupStatus(operation) {
+  if (!operation) return 'このブラウザでのJSON出力操作は未記録です。必要に応じてバックアップを作成してください。';
+  const at=new Intl.DateTimeFormat('ja-JP',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Tokyo'}).format(operation);
+  const reminder=daysUntil(today(),today(operation))>=7 ? ' 前回の出力操作から7日以上経っています。' : '';
+  return '最終出力操作 '+at+'（日本時間）。保存先でJSONファイルを確認してください。'+reminder;
+}
+export function settingsForm(state,backupOperation) {
   const s=state.settings;
   return form('settings',grid(select('表示テーマ','theme',[['system','端末設定'],['light','ライト'],['dark','ダーク']],s.theme),
     modeField(s.mode),input('1日の学習時間の目安（分）','budget',s.budget,'number','min="0" max="720" required')), {submit:'設定を保存'})+
@@ -97,6 +103,7 @@ export function settingsForm(state) {
       text('科目｜満点｜タイマー（分）、1行1科目','subjects',s.subjects.map(x=>[x.name,x.max,x.minutes].join('｜')).join('\n'))+
       '<small>初期値の英語リスニング30分は音声演習向けです。試験全体の時間は受験案内を確認してください。</small>')+'</details>'+
     `<div class="section actions">${btn('学習時間・段階を設定','study-settings')}</div><div class="section"><h3>データのバックアップ</h3><p><small>記録はこのブラウザに保存されます。ブラウザのデータ消去などで失われる場合があります。機種やブラウザを移る前にJSONを保存してください。</small></p>
+      <p><small id="backup-operation-status" role="status">${e(backupStatus(backupOperation))}</small></p>
       <div class="actions section">${btn('JSONを保存','export')}${btn('JSONを復元','import')}${btn('演習CSVを保存','csv')}</div></div>`;
 }
 export function autoPicker(state,demo) {

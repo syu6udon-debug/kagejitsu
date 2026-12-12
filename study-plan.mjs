@@ -2,6 +2,7 @@ import { addDays, daysUntil, today, EXAM_FIRST, activeReviews, pct, timerElapsed
 import { referenceSuggestions } from './paper.mjs';
 import { subjectEvidence, priority, currentReviews } from './adaptive.mjs';
 import { durationModel } from './timing.mjs';
+import { bookTarget, shortMaterials } from './study-material.mjs';
 
 export const WEEKDAYS = ['月','火','水','木','金','土','日'];
 export const FOCUS = {
@@ -30,6 +31,12 @@ export function startedIds(state) {
   for (const row of [...state.sessions,...state.practices,state.timer]) if (row?.planId) ids.add(row.planId);
   for (const row of state.reviews) for (const mark of row.history) if (mark.planId) ids.add(mark.planId);
   return ids;
+}
+export function adjustablePlan(plan, started) {
+  return Boolean(plan.auto && !plan.done && !plan.locked && !started.has(plan.id));
+}
+export function expiredPlan(plan, date, started) {
+  return plan.date<date && adjustablePlan(plan,started);
 }
 export function timeBudget(state, plans, date, carry=true) {
   const sessions = state.sessions.filter(row=>row.date===date);
@@ -100,7 +107,9 @@ function buildPlan(state, start, count, kept, revising=false) {
   for (const row of state.practices) if (row.paper) rememberRun(row.paper,row.date);
   const scheduled = new Set();
   const reviewed = new Map();
-  for (const p of kept) {
+  const activePlans=kept.filter(p=>!expiredPlan(p,start,started));
+  const materials=shortMaterials(state,activePlans);
+  for (const p of activePlans) {
     if (p.auto?.run) {
       if (p.done) rememberRun(p.auto.run,p.date);
       else scheduled.add(runKey(p.auto.run.templateId,p.auto.run.round));
@@ -165,6 +174,14 @@ function buildPlan(state, start, count, kept, revising=false) {
     const rank=item=>priority(item,focus,planned.get(item.subject)??0);
     const ranked = [...subjects].sort((a,b)=>rank(b)-rank(a) || a.index-b.index);
     const unitKey = item=>JSON.stringify([item.subject,item.unit]);
+    const shortTask=(item,minutes,brief,reason,material)=>{
+      const auto=material??{kind:'short',subject:item.subject};
+      const title=material ? item.subject+'｜参考書で'+brief : item.subject+'｜手元の問題で'+brief;
+      const target=material ? bookTarget(state,material) : '使う教材・試験回は未指定';
+      if (!add(title,reason+'。 '+target,minutes,auto)) return false;
+      materials.reserve(material);
+      return true;
+    };
     const weak = ranked.find(item=>item.unit && !reinforced.has(unitKey(item)));
     const reinforce = item=>{
       if (!item || remaining<10) return false;
@@ -206,7 +223,7 @@ function buildPlan(state, start, count, kept, revising=false) {
         const label=t.type==='共通テスト過去問'?'共通テスト過去問（本試験）':t.type;
         const suffix=`｜${t.year}年度・${label}・第${run.round}回 · ${CURRICULUM[t.curriculum ?? 'unknown']} · ${attempt==='first'?'初見':'解き直し'}`;
         if (!add(t.title.slice(0,200-suffix.length)+suffix,reason,total,
-          {kind:'practice',subject:t.subject,run:{templateId:t.id,round:run.round,attempt}})) continue;
+          {kind:'practice',subject:t.subject,run:{templateId:t.id,round:run.round,attempt},...(attempt==='first' && {examMinutes:item.minutes})})) continue;
         scheduled.add(key);
         usedSubjects.add(t.subject);
         countSubject(t.subject);
@@ -217,23 +234,28 @@ function buildPlan(state, start, count, kept, revising=false) {
     let fullCount=fullToday.length+new Set(otherPapers.map(r=>runKey(r.paper.templateId,r.paper.round))).size;
     if (fullCount<limit && addFull()) fullCount++;
     if (!fullCount) {
-      const item = ranked[0];
-      const minutes = Math.min(remaining,focus==='taper'||days===1?20:30);
-      if (item && minutes>=5) {
-        const marking = Math.min(5,Math.floor(minutes/3));
-        const brief = days===1 ? '手元の教材で最終確認' : item.first<3 ? '手元の問題で現状把握' : item.maintain ? '手元の問題で得点維持' : '手元の問題で短時間演習';
-        if (add(`${item.subject}｜${brief}`,`演習・確認 ${minutes-marking} 分＋採点・見直し ${marking} 分。 ${explain(item)}。使う教材・試験回は未指定`,
-          minutes,{kind:'short',subject:item.subject})) countSubject(item.subject);
+      const minutes=Math.min(remaining,focus==='taper'||days===1?20:30);
+      if (ranked.length && minutes>=5) {
+        let item=ranked[0], material=null;
+        for (const candidate of ranked) {
+          material=materials.pick(candidate,references.get(candidate.subject));
+          if (material) { item=candidate; break; }
+        }
+        const marking=Math.min(timing.estimate(item.subject,'mark',5),Math.floor(minutes/3));
+        const brief=days===1?'最終確認':item.first<3?'現状把握':item.maintain?'得点維持':'短時間演習';
+        if (shortTask(item,minutes,brief,`演習・確認 ${minutes-marking} 分＋採点・見直し ${marking} 分。 ${explain(item)}`,material))
+          countSubject(item.subject);
       }
     }
     if (!day.rows.some(row=>row.auto.kind==='reinforce')) reinforce(weak);
     while (fullCount<limit && addFull()) fullCount++;
     const maintenance = ranked.find(item=>item.maintain && !maintained.has(item.subject) &&
       !usedSubjects.has(item.subject) && !day.rows.some(row=>row.auto.subject===item.subject) &&
-      !kept.some(row=>row.date>=start && row.date<=addDays(start,count-1) && row.title===item.subject+'｜得点維持'));
+      !kept.some(row=>row.date>=start && row.date<=addDays(start,count-1) &&
+        row.auto?.kind==='short' && row.auto.subject===item.subject && row.title.endsWith('得点維持')));
     if (maintenance && remaining>=10 &&
-      add(maintenance.subject+'｜得点維持','初見3件の得点水準を維持するため、手元の教材で解法と自己採点を確認',Math.min(15,remaining),
-        {kind:'short',subject:maintenance.subject})) maintained.add(maintenance.subject);
+      shortTask(maintenance,Math.min(15,remaining),'得点維持','初見3件の得点水準を維持するため、解法と自己採点を確認',
+        materials.pick(maintenance,references.get(maintenance.subject)))) maintained.add(maintenance.subject);
     return day;
   });
 }
@@ -241,7 +263,7 @@ function buildPlan(state, start, count, kept, revising=false) {
 export function studyPlan(state, start = today()) {
   const end = addDays(start,7);
   const started = startedIds(state);
-  const replaced = state.plans.filter(row=>row.auto && !row.done && !row.locked && row.deferredOn!==start && !started.has(row.id) && row.date>=start && row.date<=end);
+  const replaced = state.plans.filter(row=>adjustablePlan(row,started) && row.deferredOn!==start && row.date>=start && row.date<=end);
   const ids = new Set(replaced.map(row=>row.id));
   const kept = state.plans.filter(row=>!ids.has(row.id));
   const days = buildPlan(state,start,8,kept);

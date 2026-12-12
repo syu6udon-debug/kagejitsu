@@ -80,7 +80,7 @@ export function mergeTemplate(previous, incoming) {
 export function paperSnapshot(template, { round, additive, sections, choiceGroups, source }) {
   const unverified = (source ?? template.source)?.status==='unverified';
   return {
-    templateId: template.id, round, additive: additive === true, ...(unverified && {unverified:true}), ...(choiceGroups && { choiceGroups }),
+    templateId: template.id, round, additive: additive === true, ...(unverified && {unverified:true}), ...(template.curriculum && {curriculum:template.curriculum}), ...(choiceGroups && { choiceGroups }),
     sections: sections.map(s => ({
       ...s,
       ...(s.questions && { questions: s.questions.map(({correctAnswers, ...question}) => question) }),
@@ -135,9 +135,9 @@ export function migratePaper(paper) {
 const validScore = (n, max) => n === null || points(n, 0, max);
 export function validatePaper(paper) {
   const s = paper?.sections;
-  if (!fields(paper, 'templateId round additive sections choiceGroups selected scores missed confirmed manualScore unverified') || !code(paper.templateId) ||
+  if (!fields(paper, 'templateId round additive sections choiceGroups selected scores missed confirmed manualScore unverified curriculum') || !code(paper.templateId) ||
       !integer(paper.round, 1, 999) || typeof paper.additive !== 'boolean' || !sections(s) ||
-      !optional(paper.unverified,value=>value===true) || !validChoices(paper.choiceGroups, s) || !list(paper.selected, number => label(number, 40), 0, 50) ||
+      !optional(paper.curriculum,value=>['new','old','unknown'].includes(value)) || !optional(paper.unverified,value=>value===true) || !validChoices(paper.choiceGroups, s) || !list(paper.selected, number => label(number, 40), 0, 50) ||
       typeof paper.confirmed !== 'boolean' || !Array.isArray(paper.scores) || paper.scores.length !== s.length ||
       !paper.scores.every((n, i) => validScore(n, s[i].points)) ||
       !list(paper.missed, x => typeof x === 'string', 0, 550)) throw Error('大問別得点または誤答の形式が正しくありません。');
@@ -189,9 +189,10 @@ export function paperUnitStats(records) {
       paper.sections[i].questions?.forEach((question, j) => {
         const wrong = missed.has(errorKey(i,j));
         if (!question.unit || (!confirmed && !wrong)) return;
-        const key = JSON.stringify([subject, question.unit, attempt]);
+        const curriculum=paper.curriculum??'unknown';
+        const key = JSON.stringify([subject, question.unit, attempt,curriculum]);
         const row = units.get(key) ?? {
-          subject, unit: question.unit, attempt, errors: 0, count: 0, confirmedErrors: 0, loss: 0, lossCount: 0,
+          subject, unit: question.unit, attempt, curriculum, errors: 0, count: 0, confirmedErrors: 0, loss: 0, lossCount: 0,
         };
         if (wrong) row.errors++;
         if (confirmed) {

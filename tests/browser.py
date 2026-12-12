@@ -475,6 +475,113 @@ def verify_planner(page):
     page.context.set_offline(False)
 
 
+def verify_focus(page):
+    page.clock.install(time="2026-12-12T12:00:00Z")
+    page.goto(BASE)
+    page.wait_for_function("navigator.serviceWorker.controller !== null",polling=100)
+    dialog=page.locator("dialog")
+    card=page.locator("#next-action")
+    assert card.get_by_role("button",name="学習開始").count()==0
+    # A due review and the existing fictional exercise exercise the linked paths.
+    page.evaluate("""async () => {
+        const {defaultState}=await import('./core.mjs');
+        const s=defaultState();
+        s.settings.weeklyMinutes=[120,120,120,120,120,120,120];
+        s.practiceTemplates=(await (await fetch('./templates/practice-templates.json')).json()).templates;
+        const outline=(await (await fetch('./templates/reference-books.json')).json()).books[0];
+        s.books=[{id:'focus-book',title:outline.title,subject:outline.subject,edition:'',unit:'',pages:'',linked:'',numbers:[],outline}];
+        s.reviews=[{id:'focus-review-case',title:'架空の復習',number:'1',subject:'物理',unit:'運動方程式',bookId:'',
+          practiceId:'',mode:'shared',carry:false,step:0,due:'2026-12-12',history:[{date:'2026-12-11',result:'×'}]}];
+        localStorage.setItem('kagejitsu:state:v1',JSON.stringify(s));
+    }""")
+    page.reload()
+    start=card.get_by_role("button",name="学習開始",exact=True)
+    expect(start).to_be_visible()
+    assert card.locator(".btn.primary").count()==1
+    assert start.bounding_box()["y"]+start.bounding_box()["height"] <= page.viewport_size["height"]
+    plans=state(page)["plans"]
+    assert plans and all(p["date"]=="2026-12-12" for p in plans)
+    page.reload()
+    assert state(page)["plans"]==plans
+    start.click()
+    expect(dialog.get_by_text("架空の復習 · 1")).to_be_visible()
+    assert not state(page)["plans"][0]["done"]
+    dialog.get_by_role("button",name="時間を計測").click()
+    page.clock.fast_forward(120000)
+    page.context.set_offline(True)
+    page.reload()
+    card.get_by_role("button",name="学習を再開",exact=True).click()
+    dialog.get_by_role("button",name="○",exact=True).click()
+    assert len(state(page)["reviews"][0]["history"])==2
+    submit(dialog,"この課題を完了")
+    expect(dialog.get_by_role("heading",name="学習結果")).to_be_visible()
+    current=state(page)
+    assert current["timer"] is None
+    assert len(current["sessions"])==1
+    assert current["sessions"][0]["planId"]==current["reviews"][0]["history"][-1]["planId"]
+    assert 1.99 <= current["sessions"][0]["minutes"] <= 2.1
+    dialog.get_by_role("button",name="次の学習へ").click()
+    assert "等加速度運動" not in dialog.inner_html()
+    dialog.get_by_role("button",name="自己採点・結果を記録").click()
+    assert "等加速度運動" not in dialog.inner_html()
+    field(dialog,"manual",0)
+    field(dialog,"focusMinutes",5)
+    submit(dialog)
+    expect(dialog.get_by_text("0 / 20 点",exact=False)).to_be_visible()
+    latest=state(page)
+    assert latest["practices"][-1]["score"]==0
+    assert latest["practices"][-1]["planId"]==latest["sessions"][-1]["planId"]
+    assert len(latest["sessions"])==2
+    dialog.get_by_role("button",name="次の学習へ").click()
+    expect(dialog.get_by_text("p. 12–19 · 問題 1–5、例題A",exact=False)).to_be_visible()
+    dialog.get_by_label("学習の手応え",exact=True).select_option("○")
+    submit(dialog,"この課題を完了")
+    expect(dialog.get_by_text("本日の計画完了",exact=True)).to_be_visible()
+    latest=state(page)
+    close(dialog)
+    page.reload()
+    expect(card.get_by_text("本日の計画完了",exact=True)).to_be_visible()
+    assert state(page)["plans"]==latest["plans"]
+
+    page.clock.set_system_time("2026-12-12T15:00:00Z")
+    page.clock.run_for(500)
+    expect(start).to_be_visible()
+    assert any(p["date"]=="2026-12-13" for p in state(page)["plans"])
+    start.click()
+    dialog.get_by_role("button",name="後回しにする").click()
+    expect(dialog).not_to_be_visible()
+    assert any(p.get("deferredOn")=="2026-12-13" and not p["done"] for p in state(page)["plans"])
+    assert len(state(page)["reviews"][0]["history"])==2
+    page.get_by_role("button",name="今日の残りを調整",exact=True).click()
+    field(dialog,"limit",0)
+    submit(dialog,"変更案を見る")
+    expect(dialog.get_by_role("heading",name="残りの計画を確認")).to_be_visible()
+    submit(dialog,"変更を反映")
+    expect(card.get_by_text("今日は学習枠がありません")).to_be_visible()
+
+
+
+def verify_focus_fallback(page):
+    page.clock.set_fixed_time("2026-12-12T12:00:00Z")
+    page.goto(BASE)
+    card=page.locator("#next-action")
+    dialog=page.locator("dialog")
+    card.get_by_role("button",name="学習時間と自動計画を設定",exact=True).click()
+    submit(dialog)
+    expect(card.get_by_role("button",name="学習開始",exact=True)).to_be_visible()
+    assert state(page)["practiceTemplates"]==[]
+    card.get_by_role("button",name="学習開始",exact=True).click()
+    dialog.get_by_role("button",name="演習を記録",exact=True).click()
+    field(dialog,"title","架空の手元の問題")
+    field(dialog,"score",0)
+    field(dialog,"focusMinutes",4)
+    submit(dialog)
+    expect(dialog.get_by_text("本日の計画完了",exact=True)).to_be_visible()
+    current=state(page)
+    assert current["plans"][0]["id"]==current["practices"][0]["planId"]==current["sessions"][0]["planId"]
+    assert len(current["sessions"])==1 and current["sessions"][0]["minutes"]==4
+
+
 def main():
     with sync_playwright() as playwright, tempfile.TemporaryDirectory() as temp:
         browser = playwright.chromium.launch(
@@ -502,6 +609,15 @@ def main():
         planner.on("pageerror",lambda error: errors.append(str(error)))
         verify_planner(planner)
         print("PASS planner: mobile settings, reserved round, 8-day generation, idempotence, linked time, completion, offline")
+        focus = browser.new_context(**playwright.devices["iPhone SE"]).new_page()
+        focus.set_default_timeout(7000)
+        focus.on("pageerror",lambda error: errors.append(str(error)))
+        verify_focus(focus)
+        print("PASS focus: first launch, one in-viewport action, resume, linked timer/review/paper, completion, offline JST rollover and adjustment")
+        fallback = browser.new_context(**playwright.devices["iPhone SE"]).new_page()
+        fallback.on("pageerror",lambda error: errors.append(str(error)))
+        verify_focus_fallback(fallback)
+        print("PASS focus without templates: settings to linked manual scoring and time")
         assert not errors, errors
 
 

@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 STATIC = (
     "index.html", "style.css", "app.mjs", "core.mjs", "ui.mjs", "views.mjs",
     "forms.mjs", "paper.mjs", "paper-ui.mjs", "demo.mjs",
-    "manifest.webmanifest", "sw.js", "assets", "templates",
+    "manifest.webmanifest", "sw.js", "assets", "templates", "study-plan.mjs", "study-plan-ui.mjs",
 )
 KEY = "kagejitsu:state:v1"
 
@@ -179,7 +179,7 @@ def verify_update(page, site, previous, url):
     page.evaluate("caches.open('release-unrelated')")
     old_caches = set(page.evaluate("caches.keys()"))
 
-    for path in (*STATIC,"study-plan.mjs","study-plan-ui.mjs"):
+    for path in (*STATIC,"focus.mjs","focus-ui.mjs"):
         if (ROOT / path).is_dir():
             shutil.copytree(ROOT / path, site / path, dirs_exist_ok=True)
         else:
@@ -191,7 +191,7 @@ def verify_update(page, site, previous, url):
     assert backup_bytes(page) == raw
     caches = set(page.evaluate("caches.keys()"))
     assert "release-unrelated" in caches
-    assert old_caches - caches == {"kagejitsu-shell:v1.2.0"}
+    assert old_caches - caches == {"kagejitsu-shell:v1.3.0-r2"}
     assert len(caches - old_caches) == 1
     page.get_by_role("button", name="編集", exact=True).click()
     expect(dialog.locator('[name="missed"][value="0:0"]')).to_be_checked()
@@ -201,7 +201,7 @@ def verify_update(page, site, previous, url):
     new = state(page)
     assert new["version"] == 3 and new["reviews"] == old["reviews"]
     assert new["practices"] == old["practices"]
-    print("PASS service-worker update: v1.2.0 to v1.3.0, byte-identical storage until write, old v3 records preserved")
+    print("PASS service-worker update: v1.3.0 to v1.4.0, byte-identical storage until write, old v3 records preserved")
 
 
 
@@ -399,13 +399,16 @@ def verify_large(page, browser, device, url, temp):
     expect(dialog.get_by_role("heading",name="今日から7日後までの学習計画")).to_be_visible()
     submit(dialog,"この計画を反映")
     assert any(p.get("auto") for p in state(restored_page)["plans"])
-    print("PASS restored backup, offline zero-point record and offline planning with 96 registered rounds")
+    go(restored_page,"home")
+    restored_page.locator("#next-action").get_by_role("button",name="学習開始").click()
+    expect(dialog.get_by_role("heading",name="学習中")).to_be_visible()
+    print("PASS restored backup, offline zero-point record, planning and focus start with 96 registered rounds and 624 reference sections")
     fresh.close()
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--previous", default="423495d", help="v1.2.0 Git revision for the service-worker check")
+    parser.add_argument("--previous", default="52afa5b", help="v1.3.0 Git revision for the service-worker check")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright:
         temp = Path(directory)

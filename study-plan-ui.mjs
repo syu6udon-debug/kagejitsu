@@ -1,10 +1,11 @@
 import { today, escape as e } from './core.mjs';
 import { FOCUS, WEEKDAYS, weekday, studyStages, studyPlan } from './study-plan.mjs';
-import { btn, form, grid, input, select, dec, summaryDate } from './ui.mjs';
+import { btn, check, form, grid, input, select, dec, summaryDate } from './ui.mjs';
 
 export function scheduleForm(state) {
   const minutes = state.settings.weeklyMinutes ?? WEEKDAYS.map(()=>state.settings.budget);
   return form('study-settings',
+    check('起動時にその日の計画を自動で作る','focusAuto',state.settings.focusAuto??true) +
     '<p>食事・休憩・睡眠を除いた学習時間を入力してください。休む曜日は0分にできます。</p>' +
     grid(...WEEKDAYS.map((d,i)=>input(d+'曜日（分）','weekday'+i,minutes[i],'number','min="0" max="720" required'))) +
     '<h3>段階の日程と学習方針</h3><p><small>各段階は次の開始日の前日までです。開始日は古い順に設定してください。</small></p>' +
@@ -18,7 +19,7 @@ export function studyPreview(state) {
   const count = plan.days.reduce((n,day)=>n+day.rows.length,0);
   return form('study-apply',
     `<p>今日から8日分の案です。現在の演習結果と復習期限で再評価しました。${plan.replaced.length ? `未着手で固定していない自動予定 ${plan.replaced.length} 件を見直します。` : ''}</p>
-    <p><small>手動・完了済み・固定・時間記録済みの予定は保持します。計画の空き時間は休憩や調整に使えます。</small></p>`+
+    <p><small>手動・完了済み・固定・着手済み・時間記録済みの予定は保持します。計画の空き時間は休憩や調整に使えます。</small></p>`+
     plan.days.map(day=>`<section class="panel">
       <h3>${summaryDate(day.date)}（${WEEKDAYS[weekday(day.date)]}） · ${FOCUS[day.focus]}</h3>
       <p><small>上限 ${day.limit} 分 · 実績 ${dec(day.actual)} 分 · 既存予定分 ${dec(day.reserved)} 分 · 追加 ${day.rows.reduce((n,r)=>n+r.minutes,0)} 分</small></p>

@@ -7,13 +7,16 @@ import {
   practiceForm, bookForm, bookProgress, reviewForm, planForm, universityForm, settingsForm, targetsForm,
   autoPicker, autoForm, autoResult, reportForm, timerForm, sessionForm,
 } from './forms.mjs';
-import { btn, form } from './ui.mjs';
+import { btn, form, input } from './ui.mjs';
 import demo from './demo.mjs';
 import { importBatch, mergeTemplate, paperSnapshot, validatePaper, paperResult, selectedErrors, paperError } from './paper.mjs';
 import { paperTitle, paperPicker, paperOptions, paperForm, paperDetails, readPaperForm, outlineBody, referenceBody } from './paper-ui.mjs';
 
-import { WEEKDAYS, studyStages, studyPlan, runKey } from './study-plan.mjs';
+import { WEEKDAYS, studyStages, studyPlan, runKey, dayLimit } from './study-plan.mjs';
 import { scheduleForm, studyPreview } from './study-plan-ui.mjs';
+
+import { todayDrafts, reviseToday, focusReviews, focusReviewDone, planSubject, measuredMinutes, postFocusTime } from './focus.mjs';
+import { focusWork, focusSummary, focusTimeField } from './focus-ui.mjs';
 
 const STORAGE_KEY = 'kagejitsu:state:v1';
 const main = document.querySelector('#main');
@@ -48,6 +51,26 @@ function page() {
   return pages.some(p=>p[0]===key) ? key : 'home';
 }
 const renderers = { home, practice, library, analytics, review };
+function refreshFocus() {
+  if (!readError) {
+    try {
+      const date=today();
+      const drafts=todayDrafts(state,date);
+      if (drafts.length) {
+        change(next=>{
+          next.focusDay=date;
+          next.plans.push(...drafts.map(row=>({...row,id:id(),done:false})));
+        });
+        return;
+      }
+    } catch(error) {
+      render();
+      toast(error.message);
+      return;
+    }
+  }
+  render();
+}
 function render() {
   const route=page();
   if (state.settings.theme==='system') delete document.documentElement.dataset.theme;
@@ -60,6 +83,7 @@ function render() {
     renderers[route](state,flags[route],TYPES);
 }
 function modal(title, body) {
+  delete dialog.dataset.focusPlan;
   dialog.innerHTML = `<header class="dialog-head spread"><h2 id="dialog-title">${e(title)}</h2>${btn('','close','','icon-only ghost','close')}</header>
     <p class="dialog-status" role="status"></p><div class="dialog-body">${body}</div>`;
   if (!dialog.open) dialog.showModal();
@@ -157,6 +181,7 @@ function confirmDelete(group,key) {
       next.reviews=next.reviews.filter(r=>r.bookId!==key);
       next.books.forEach(r=>{ if (r.linked===key) r.linked=''; });
     }
+    if (group==='plans' && next.timer?.planId===key) delete next.timer.planId;
     if (group==='practices') next.reviews.forEach(r=>{ if (r.practiceId===key) r.practiceId=''; });
   });
   toast('削除しました。');
@@ -232,8 +257,81 @@ function importModal(type) {
       '<p>確認済みの正答と配点を記入したJSONを選択してください。 <a href="./templates/answer-key.json" download>形式見本（架空）</a></p>')+
     '<label>JSONファイル<input name="file" type="file" accept=".json,application/json" required></label>',{submit:backup?'内容を確認して復元':'読み込む'}));
 }
+function focusPlan(key, source=state) {
+  const plan=source.plans.find(p=>p.id===key);
+  if (!plan || plan.done) throw Error('この学習予定は既に完了したか、見つかりません。');
+  return plan;
+}
+function openFocus(key) {
+  const plan=focusPlan(key);
+  modal('学習中',focusWork(state,plan));
+  dialog.dataset.focusPlan=key;
+}
+function pauseFocus(key) {
+  if (state.timer?.planId===key && state.timer.started!==null) {
+    change(next=>{ next.timer={...state.timer,elapsed:timerElapsed(state.timer),started:null}; });
+  }
+}
+function completeFocus(next,key,minutes,note,subject) {
+  const plan=focusPlan(key,next);
+  postFocusTime(next,plan,minutes,id(),today(),subject);
+  plan.done=true;
+  plan.completedNote=note;
+}
+function showProgress(key,minutes) {
+  modal('学習結果',focusSummary(state,find('plans',key),minutes));
+}
 const actions = {
   close:()=>dialog.close(),
+  'focus-start':key=>{
+    const plan=focusPlan(key);
+    if (plan.startedAt===undefined || plan.deferredOn) change(next=>{
+      const chosen=focusPlan(key,next);
+      chosen.startedAt ??= Date.now();
+      delete chosen.deferredOn;
+    });
+    openFocus(key);
+  },
+  'focus-clock':key=>{
+    const plan=focusPlan(key);
+    if (state.timer && state.timer.planId!==key) throw Error('別の学習を計測中です。');
+    const now=Date.now();
+    change(next=>{
+      const existing=state.timer;
+      next.timer=existing ? {...existing,elapsed:timerElapsed(existing,now),started:existing.started===null?now:null} :
+        {planId:key,subject:planSubject(plan),date:today(now),limit:0,elapsed:0,started:now};
+    });
+    openFocus(key);
+  },
+  'focus-pause':key=>{ pauseFocus(key); dialog.close(); },
+  'focus-defer':key=>{
+    change(next=>{
+      const plan=focusPlan(key,next);
+      if (next.timer?.planId===key) postFocusTime(next,plan,measuredMinutes(next.timer),id());
+      plan.deferredOn=today();
+    });
+    dialog.close();
+    toast('課題を後回しにしました。計画から再開できます。');
+  },
+  'focus-record':key=>{
+    const plan=focusPlan(key);
+    const run=plan.auto?.run;
+    pauseFocus(key);
+    if (run && state.practiceTemplates.some(t=>t.id===run.templateId && t.runs.some(r=>r.round===run.round))) {
+      openTemplate(runKey(run.templateId,run.round),plan);
+    } else {
+      modal('演習結果を記録',practiceForm(state,{subject:plan.auto?.subject}));
+    }
+    const target=dialog.querySelector('form');
+    target.querySelector(':scope > .actions').insertAdjacentHTML('beforebegin',focusTimeField(state,plan)+
+      '<div class="actions">'+btn('学習に戻る','focus-start',key,'ghost')+'</div>');
+    target.insertAdjacentHTML('beforeend',`<input type="hidden" name="focusPlan" value="${e(key)}">`);
+  },
+  'focus-revise':()=>{
+    modal('今日の残りを調整',form('focus-preview',
+      input('今日の学習上限（分）','limit',dayLimit(state.settings,today()),'number','required min="0" max="720"')+
+      '<p><small>休憩・食事・睡眠を除いた時間を指定してください。変更を確認してから反映できます。</small></p>', {submit:'変更案を見る'}));
+  },
   settings:()=>modal('設定',settingsForm(state)),
   practice:k=>{
     const row=find('practices',k);
@@ -266,7 +364,12 @@ const actions = {
   plan:k=>modal(k?'学習計画を編集':'学習計画を追加',planForm(find('plans',k))),
   university:k=>modal(k?'志望校を編集':'志望校を追加',universityForm(find('universities',k))),
   targets:()=>modal('科目別の目標得点率',targetsForm(state)),
-  'toggle-plan':k=>change(next=>{ const p=next.plans.find(r=>r.id===k); p.done=!p.done; }),
+  'toggle-plan':k=>change(next=>{
+    if (next.timer?.planId===k) throw Error('計測中の予定は、学習画面から結果を記録してください。');
+    const p=next.plans.find(r=>r.id===k);
+    if (p.done && p.completedNote) throw Error('記録済みの結果は演習・復習から確認できます。再演習は別の予定として記録してください。');
+    p.done=!p.done;
+  }),
   'reserve-run':()=>{
     const key=dialog.querySelector('[name="run"]')?.value;
     if (!key) return;
@@ -281,6 +384,7 @@ const actions = {
   'study-preview':()=>modal('今日から7日後までの学習計画',studyPreview(state)),
   'plan-practice':key=>{
     const plan=find('plans',key);
+    if (plan.startedAt!==undefined || state.timer?.planId===key) return actions['focus-record'](key);
     const {templateId,round}=plan.auto.run;
     openTemplate(runKey(templateId,round),plan);
   },
@@ -320,7 +424,10 @@ const actions = {
   csv:()=>download(`kagejitsu-${today()}.csv`,csv(state.practices),'text/csv;charset=utf-8'),
   import:()=>importModal('import'),
   'key-import':()=>importModal('key-import'),
-  timer:k=>modal('学習タイマー',timerForm(state,k==='exam')),
+  timer:k=>{
+    if (state.timer?.planId) openFocus(state.timer.planId);
+    else modal('学習タイマー',timerForm(state,k==='exam'));
+  },
   'timer-toggle':()=>{
     const t=state.timer;
     const now=Date.now();
@@ -363,6 +470,27 @@ for (const [action,group] of Object.entries({
   }
 };
 
+for (const [action,result] of Object.entries({'focus-x':'×','focus-part':'△','focus-ok':'○'})) {
+  actions[action]=key=>{
+    const plan=focusPlan(dialog.dataset.focusPlan);
+    if (!plan.auto?.reviewIds?.includes(key)) return;
+    change(next=>{
+      const row=next.reviews.find(r=>r.id===key);
+      if (!row || focusReviewDone(row,plan)) return;
+      const marked=markReview(row,result);
+      marked.history.at(-1).planId=plan.id;
+      upsert(next.reviews,marked);
+    });
+    openFocus(plan.id);
+    toast('復習結果を記録しました。');
+  };
+}
+const focusMinutes = (data,key) => {
+  const raw=data.get('focusMinutes');
+  return raw!==null && raw!=='' ? Number(raw) :
+    key && state.timer?.planId===key ? measuredMinutes(state.timer) : 0;
+};
+
 const strings = (data,keys) => Object.fromEntries(keys.split(' ').map(key=>[key,data.get(key)?.trim()??'']));
 const number = (data,key) => requiredNumber(data.get(key));
 const parseWeights = raw => splitLines(raw).map(([subject,rawMax,points,...extra])=>{
@@ -370,6 +498,40 @@ const parseWeights = raw => splitLines(raw).map(([subject,rawMax,points,...extra
   return {subject,rawMax:requiredNumber(rawMax),points:requiredNumber(points)};
 });
 const submissions = {
+  'focus-preview':data=>{
+    const date=today();
+    const limit=number(data,'limit');
+    const settings={...state.settings,focusLimit:{date,minutes:limit}};
+    const {replaced,drafts}=reviseToday({...state,settings},date);
+    modal('残りの計画を確認',form('focus-revise',
+      `<input type="hidden" name="date" value="${date}"><input type="hidden" name="limit" value="${limit}">
+      <p>今日の上限 ${limit} 分。未着手の自動予定 ${replaced.length} 件を見直します。完了・着手・手動・固定の予定と実績は保持します。</p>`+
+      (drafts.length ? drafts.map(p=>`<div class="row"><strong>${e(p.title)}</strong><small>${p.minutes}分</small></div>`).join('') :
+        '<p>調整案に追加する課題はありません。</p>'), {submit:'変更を反映'}));
+  },
+  'focus-revise':data=>{
+    const date=today();
+    if (data.get('date')!==date) throw Error('日付が変わりました。調整案をもう一度開いてください。');
+    change(next=>{
+      next.settings.focusLimit={date,minutes:number(data,'limit')};
+      const {kept,replaced,drafts}=reviseToday(next,date);
+      const previous=new Map(replaced.map(({id,done,...draft})=>[JSON.stringify(draft),id]));
+      if (drafts.length) next.focusDay=date;
+      next.plans=[...kept,...drafts.map(row=>({...row,id:previous.get(JSON.stringify(row))??id(),done:false}))];
+    });
+    finish('今日の残りの計画を更新しました。');
+    refreshFocus();
+  },
+  'focus-finish':(data,key)=>{
+    const plan=focusPlan(key);
+    if (focusReviews(state,plan).some(r=>!focusReviewDone(r,plan))) throw Error('復習結果を記録してください。');
+    const result=data.get('result');
+    const note=['○','△','×'].includes(result)?'手応え '+result:
+      plan.auto?.kind==='review'?`復習 ${focusReviews(state,plan).length} 問を記録`:'学習を完了';
+    const minutes=focusMinutes(data,key);
+    change(next=>completeFocus(next,key,minutes,note));
+    showProgress(key,minutes);
+  },
   'batch-import':async(data,kind,formElement)=>{
     const values=importBatch(await readJSON(data,formElement),kind);
     const templates=kind==='practice-templates';
@@ -395,10 +557,12 @@ const submissions = {
   },
   'study-settings':data=>{
     change(next=>{
+      next.settings.focusAuto=data.has('focusAuto');
       next.settings.weeklyMinutes=WEEKDAYS.map((_,i)=>number(data,'weekday'+i));
       next.settings.stages=studyStages(state).map((_,i)=>({start:data.get('start'+i),focus:data.get('focus'+i)}));
     });
     finish('学習時間と段階を保存しました。');
+    refreshFocus();
   },
   'study-apply':()=>{
     const {kept,replaced,days}=studyPlan(state,today());
@@ -419,14 +583,19 @@ const submissions = {
     if (score===null && !paper.confirmed && !paper.missed.length && paper.scores.every(value=>value===null)) {
       throw Error('得点・誤答を入力するか、全問の丸つけ完了を確認してください。');
     }
+    const key=data.get('focusPlan');
+    const minutes=focusMinutes(data,key);
     const row=blankPractice({
+      ...(key && {planId:key}),
       mode:template.mode, type:template.type, title:paperTitle(template,paper.round), subject:template.subject, year:String(template.year),
       ...find('practices',k), ...strings(data,'date attempt'), score,max,paper,
     });
     change(next=>{
       savePractice(next,row);
-      if (plan) next.plans.find(item=>item.id===plan.id).done=true;
+      if (key) completeFocus(next,key,minutes,score===null?'得点未入力':`${score} / ${max} 点`,row.subject);
+      else if (plan) next.plans.find(item=>item.id===plan.id).done=true;
     });
+    if (key) return showProgress(key,minutes);
     finish(score===null?'得点未入力で保存しました。':'保存しました。');
   },
   practice:(data,k)=>{
@@ -437,9 +606,16 @@ const submissions = {
     });
     if (number(data,'score')>number(data,'max')) throw Error('得点を満点以下にしてください。');
     if (values.mode==='common') Object.assign(values,{university:'',department:'',method:'',ability:'',stage:'',essay:''});
-    const row=blankPractice({...find('practices',k),...values,score:number(data,'score'),max:number(data,'max'),
+    const key=data.get('focusPlan');
+    const minutes=focusMinutes(data,key);
+    const row=blankPractice({...find('practices',k),...values,...(key && {planId:key}),score:number(data,'score'),max:number(data,'max'),
       estimated:values.mode==='secondary'&&data.has('estimated'),shortage:data.has('shortage'),minutes:Number(data.get('minutes')),details});
-    change(next=>savePractice(next,row)); finish();
+    change(next=>{
+      savePractice(next,row);
+      if (key) completeFocus(next,key,minutes,`${row.score} / ${row.max} 点`,row.subject);
+    });
+    if (key) showProgress(key,minutes);
+    else finish();
   },
   book:(data,k)=>{
     const old=find('books',k);
@@ -496,6 +672,7 @@ const submissions = {
     if (!window.confirm(`演習 ${incoming.practices.length} 件・教材 ${incoming.books.length} 件を含むバックアップで、この端末のデータを上書きしますか？`)) return;
     persist(incoming,{restore:true});
     finish('バックアップを復元しました。');
+    refreshFocus();
   },
   'key-import':async(data,keyId,formElement)=>{
     const key=validateKey(await readJSON(data,formElement));
@@ -548,12 +725,14 @@ async function readJSON(data, formElement) {
   catch { throw Error('JSONを読み取れませんでした。ファイル形式を確認してください。'); }
 }
 function tick() {
-  const out=dialog.querySelector('#timer-value');
+  const focus=dialog.querySelector('#focus-clock');
+  const out=focus ?? dialog.querySelector('#timer-value');
   if (!out || !state.timer) return;
   const seconds=timerSeconds(state.timer);
   const parts=[Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60];
   const formatted=parts.map(x=>String(x).padStart(2,'0')).join(':');
   if (out.textContent!==formatted) out.textContent=formatted;
+  if (focus) return;
   dialog.querySelector('#timer-finished').hidden=!(state.timer.limit&&seconds===0);
   dialog.querySelector('[data-action="timer-toggle"]').disabled=Boolean(state.timer.limit&&seconds===0);
 }
@@ -655,12 +834,12 @@ let lastDate=today();
 setInterval(()=>{
   tick();
   const date=today();
-  if (lastDate!==date) { lastDate=date; render(); }
+  if (lastDate!==date) { lastDate=date; refreshFocus(); }
 },250);
 document.addEventListener('visibilitychange',()=>{
   if (!document.hidden) { tick(); registration?.update().catch(()=>{}); }
 });
-render();
+refreshFocus();
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange',()=>{ if (reloadOnUpdate) location.reload(); });
   navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(reg=>{

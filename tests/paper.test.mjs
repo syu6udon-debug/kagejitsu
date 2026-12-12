@@ -109,7 +109,7 @@ test('v1 and v2 backup migration retains records, including old numeric zero and
   assert.deepEqual(validateState(old),{...old,version:3,practiceTemplates:[]});
   assert.equal(old.version,1);
 
-  const {selected, ...snapshot}=paper(0,{missed:['0:0'],confirmed:true,manualScore:0});
+  const {selected, curriculum, ...snapshot}=paper(0,{missed:['0:0'],confirmed:true,manualScore:0});
   const record={
     id:'v2', title:'架空の記録', subject:'物理', mode:'common', type:'その他', score:0, max:20,
     date:'2026-12-01', created:1, attempt:'first', estimated:false, shortage:false, minutes:0, details:[],

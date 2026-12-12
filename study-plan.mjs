@@ -8,7 +8,8 @@ export const FOCUS = {
 export const CURRICULUM = { new:'新課程', old:'旧課程', unknown:'課程未確認' };
 export const runKey = (templateId, round) => `${templateId}:${round}`;
 export const weekday = date => (new Date(date).getUTCDay() + 6) % 7;
-export const dayLimit = (settings, date) => settings.weeklyMinutes?.[weekday(date)] ?? settings.budget;
+export const dayLimit = (settings, date) => settings.focusLimit?.date===date ? settings.focusLimit.minutes :
+  settings.weeklyMinutes?.[weekday(date)] ?? settings.budget;
 export const examDate = state => state.settings.mode === 'common' ? EXAM_FIRST : state.universities[0]?.date || '';
 export function studyStages(state) {
   if (state.settings.stages) return state.settings.stages;
@@ -40,7 +41,7 @@ export function timeBudget(state, plans, date) {
 function evidence(state, date) {
   const { mode } = state.settings;
   const rows = ordered(state.practices.filter(r=>r.mode===mode && r.date<=date));
-  const recent = rows.filter(r=>r.attempt==='first' && daysUntil(date,r.date)<=45);
+  const recent = rows.filter(r=>r.attempt==='first' && r.paper?.curriculum!=='old' && daysUntil(date,r.date)<=45);
   const paper = paperUnitStats(recent);
   const units = unitStats(state,recent).filter(r=>r.kind==='演習');
   const weights = new Map(((mode==='common' ? state.universities[0]?.weights : state.universities[0]?.secondary) ?? [])
@@ -50,6 +51,21 @@ function evidence(state, date) {
     ...state.practiceTemplates.filter(r=>r.mode===mode).map(r=>r.subject)]);
   const reviews = activeReviews(state,date).filter(r=>r.history.at(-1)?.result!=='○' &&
     (r.mode===mode || r.mode==='shared' || (mode==='secondary' && r.carry)));
+  const mitigated = new Set();
+  const progress = new Map();
+  for (const r of state.reviews) {
+    if (!r.unit || (r.mode!==mode && r.mode!=='shared' && !(mode==='secondary' && r.carry))) continue;
+    const key=JSON.stringify([r.subject,r.unit]);
+    const history=r.history.filter(h=>h.date<=date);
+    const last=history.at(-1);
+    if (!last) continue;
+    const status=progress.get(key)??{resolved:true,count:0};
+    status.resolved &&= last.result==='○';
+    status.count += Number(history.some(h=>h.result==='×'||h.result==='△'));
+    progress.set(key,status);
+  }
+  for (const [key,value] of progress) if (value.resolved && value.count) mitigated.add(key);
+  const stillWeak = r=>!mitigated.has(JSON.stringify([r.subject,r.unit]));
   return [...subjects].map((subject,index)=>{
     const first = recent.filter(r=>r.subject===subject && hasComparableScore(r)).slice(0,3);
     const last = rows.find(r=>r.subject===subject)?.date;
@@ -58,9 +74,9 @@ function evidence(state, date) {
     const gap = first.length>=3 && target!=null ? Math.max(0,target-average) : 0;
     const maintain = first.length>=3 && average>=(target ?? 80);
     const enoughExercises = recent.filter(r=>r.subject===subject).length>=2;
-    const weak = enoughExercises && paper.filter(r=>r.subject===subject && r.count>=5 && r.rate>=.2)
+    const weak = enoughExercises && paper.filter(r=>r.subject===subject && r.count>=5 && r.rate>=.2 && stillWeak(r))
       .sort((a,b)=>b.rate-a.rate)[0];
-    const legacy = enoughExercises && units.find(r=>r.subject===subject && r.count>=5 && r.score/r.max<=.8);
+    const legacy = enoughExercises && units.find(r=>r.subject===subject && r.count>=5 && r.score/r.max<=.8 && stillWeak(r));
     const stale = last ? Math.min(21,Math.max(0,daysUntil(date,last))) : 21;
     const pending = reviews.filter(r=>r.subject===subject);
     return {subject,index,first:first.length,last,gap,maintain,weak,legacy,stale,pending,
@@ -165,7 +181,7 @@ function buildPlan(state, start, count, kept) {
     const canUse = r => !scheduled.has(r.key) && (!reserved.has(r.key) || near) &&
       (!taken.has(r.key) || daysUntil(date,taken.get(r.key))>=3);
     const rank = item => Math.min(16,item.gap*.4) + item.relativeWeight*6 + item.stale*.6 +
-      Math.min(7,item.pending.length*2) + (item.weak ? 5+Math.min(4,item.weak.loss/5) : item.legacy ? 5 : 0) +
+      Math.max(Math.min(7,item.pending.length*2),item.weak ? 5+Math.min(4,item.weak.loss/5) : item.legacy ? 5 : 0) +
       (item.first<3 ? (focus==='survey'?12:5) : 0) - (planned.get(item.subject) ?? 0)*14;
     const ranked = [...subjects].sort((a,b)=>rank(b)-rank(a) || a.index-b.index);
     const unitFor = item=>item.weak?.unit || item.legacy?.unit || item.pending.find(r=>r.unit)?.unit;
@@ -181,7 +197,7 @@ function buildPlan(state, start, count, kept) {
       const reason = item.weak ? `初見の誤答率 ${pct(item.weak.confirmedErrors,item.weak.count)}%（${item.weak.count}問）${item.weak.lossCount ? `・確認できた失点 ${item.weak.loss} 点` : ''}` :
         item.legacy ? `初見の単元別記録 ${item.legacy.count} 件を見直す` : '未克服問題から関連単元を復習';
       if (!add(`${item.subject}｜${unit}の補強`.slice(0,200),`${reason}。 ${material}`,Math.min(focus==='repair'?30:20,remaining),
-        {kind:'reinforce',subject:item.subject,unit,...(ref?.book.outline && {bookId:ref.book.id})})) return false;
+        {kind:'reinforce',subject:item.subject,unit,...(ref?.book.outline && {bookId:ref.book.id,...(ref.section && {sectionId:ref.section.id})})})) return false;
       reinforced.add(unitKey(item));
       planned.set(item.subject,(planned.get(item.subject) ?? 0)+1);
       return true;
@@ -235,7 +251,7 @@ function buildPlan(state, start, count, kept) {
 export function studyPlan(state, start = today()) {
   const end = addDays(start,7);
   const started = new Set(state.sessions.map(row=>row.planId));
-  const replaced = state.plans.filter(row=>row.auto && !row.done && !row.locked && !started.has(row.id) && row.date>=start && row.date<=end);
+  const replaced = state.plans.filter(row=>row.auto && !row.done && !row.locked && row.startedAt===undefined && row.deferredOn!==start && !started.has(row.id) && state.timer?.planId!==row.id && row.date>=start && row.date<=end);
   const ids = new Set(replaced.map(row=>row.id));
   const kept = state.plans.filter(row=>!ids.has(row.id));
   const days = buildPlan(state,start,8,kept);

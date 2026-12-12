@@ -2,6 +2,16 @@
 
 *Unleash Your Hidden Potential.* — 2027年度大学入試に向けた、個人用の演習・弱点・復習管理PWA。
 
+## v1.5.0 Adaptive Learning
+
+**初回に「復習・計画 → 学習時間・段階を設定」で曜日別の時間を保存すれば、翌朝からはホームの「学習開始」で始められます。** 既に設定している場合はそのまま使えます。休みの日は0分にします。
+
+- 十分な時間と登録済みの回がある日は、採点・解説確認や復習の時間を見込んで、複数科目の演習を計画します。初見の回を選ぶ際に出題内容は参照しません。
+- **分析 → 学習計画の根拠 · 単元別の状態**で、判断に使った初見の回数、誤答率、確認できた失点、解き直し、最近の復習を確認できます。履歴には入力時の区分が残ります。
+- **教材 → 編集**で参考書の優先指定ができます。解答時の状況や計測内容も任意です。変更は次回の生成で反映されます。今日の分は**今日の残りを調整**から見直せます。
+
+[操作ガイド](FOCUS-GUIDE.md) · [優先順位と時間の計算](SPEC.md#adaptive-learning-v150) · [検証範囲](RELEASE-REVIEW.md)
+
 ## 使い始める
 
 1. **ホーム → 演習を記録**で、演習日・科目・教材名・得点・満点を入力します。単元や誤答番号は後から追記できます。
@@ -89,8 +99,11 @@ python3 -m http.server 8765 --bind 127.0.0.1
 node --test tests/*.test.mjs
 # HTTPサーバー起動後
 CHROMIUM_BIN=/usr/bin/chromium python3 tests/browser.py
-# 大量データ・容量超過・v1.3.0からの更新を確認（テスト用HTTPサーバーも起動）
+# 大量データ・容量超過・v1.4.0からの更新を確認（テスト用HTTPサーバーも起動）
 CHROMIUM_BIN=/usr/bin/chromium python3 -B tests/release.py
+# Git履歴のあるチェックアウトで、他の旧版からの更新のみを確認
+python3 -B tests/release.py --previous a941e8b --upgrade-only
+python3 -B tests/release.py --previous 52afa5b --upgrade-only
 ```
 
 ブラウザテスト既定URLは `http://127.0.0.1:8765/kagejitsu/` です。変更する場合は `KAGEJITSU_URL` を指定します。実際の Safari・iPhone や Windows の確認には、上記の端末別手順を使ってください。

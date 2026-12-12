@@ -1,3 +1,4 @@
+import { ACTIVITIES } from './timing.mjs';
 import { proposalsForDay, FOCUS } from './study-plan.mjs';
 import { migratePaper, validatePaper, paperResult, validTemplates, validOutline } from './paper.mjs';
 
@@ -54,7 +55,7 @@ export function expandNumbers(raw) {
   }
   return [...result];
 }
-export const hasComparableScore = row => row.score !== null && !row.paper?.unverified;
+export const hasComparableScore = row => Number.isFinite(row.score) && !row.paper?.unverified;
 export function conversion(state, university) {
   function section(weights, mode) {
     const entries = weights.map(({ subject, points, rawMax }) => {
@@ -207,11 +208,12 @@ export function validateState(data) {
   check(s.reservedRuns===undefined || (arr(s.reservedRuns,r=>str(r,84)&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}:[1-9]\d{0,2}$/.test(r),25000) &&
     unique(s.reservedRuns,r=>r)), '本番直前用の試験回');
   check(rows(data.practices, r => date(r.date) && timestamp(r.created) && mode(r.mode) && r.mode !== 'shared' &&
+    (r.aid===undefined || ['solo','help'].includes(r.aid)) && (r.answerKeyId===undefined || name(r.answerKeyId)) &&
     TYPES.includes(r.type) && name(r.subject) && name(r.title) && (r.paper === undefined ? score(r) : paperScore(r)) && ['first', 'redo'].includes(r.attempt) && (r.planId===undefined || name(r.planId)) &&
     ['year', 'unit', 'cause', 'note', 'wrong', 'university', 'department', 'method', 'ability', 'stage', 'essay'].every(k => str(r[k])) &&
     typeof r.estimated === 'boolean' && typeof r.shortage === 'boolean' && num(r.minutes, 0, 1440) &&
     arr(r.details, d => score(d) && name(d.number) && str(d.unit, 200), 500) && unique(r.details, d => d.number)), '演習記録');
-  check(rows(data.books, r => name(r.title) && name(r.subject) && str(r.edition) && str(r.unit, 200) && str(r.pages) &&
+  check(rows(data.books, r => (r.preferred===undefined || typeof r.preferred==='boolean') && name(r.title) && name(r.subject) && str(r.edition) && str(r.unit, 200) && str(r.pages) &&
     str(r.linked, 200) && (r.outline === undefined || validOutline(r.outline)) && arr(r.numbers, x => str(x, 80) && Boolean(x), 5000) && unique(r.numbers, x => x)), '教材');
   check(unique(data.books.filter(r => r.outline), r => r.outline.id), '参考書ID');
   check(rows(data.reviews, r => name(r.title) && name(r.subject) && str(r.unit, 200) && name(r.number) &&
@@ -223,8 +225,8 @@ export function validateState(data) {
     (!r.practiceId || practiceIds.has(r.practiceId))), '復習の参照');
   check(rows(data.plans, r => date(r.date) && name(r.title) && int(r.minutes, 0, 720) && str(r.reason) && typeof r.done === 'boolean' &&
     (r.startedAt===undefined || timestamp(r.startedAt)) && (r.deferredOn===undefined || date(r.deferredOn)) &&
-    (r.completedNote===undefined || str(r.completedNote,300)) && (r.locked===undefined || typeof r.locked==='boolean') && (r.auto===undefined || planMetadata(r.auto))), '学習計画');
-  check(rows(data.sessions, r => date(r.date) && name(r.subject) && num(r.minutes, 0.01, 1440) && (r.planId===undefined || name(r.planId))), '学習時間');
+    (r.completedOn===undefined || date(r.completedOn)) && (r.completedNote===undefined || str(r.completedNote,300)) && (r.locked===undefined || typeof r.locked==='boolean') && (r.auto===undefined || planMetadata(r.auto))), '学習計画');
+  check(rows(data.sessions, r => (r.activity===undefined || ACTIVITIES.some(([key])=>key===r.activity)) && date(r.date) && name(r.subject) && num(r.minutes, 0.01, 1440) && (r.planId===undefined || name(r.planId))), '学習時間');
   check(rows(data.universities, r => name(r.name) && str(r.department) && str(r.method) && (r.date === '' || date(r.date)) &&
     (r.target === null || num(r.target)) && weights(r.weights) && weights(r.secondary)), '志望校');
   check(rows(data.keys, () => true), '正答データ');

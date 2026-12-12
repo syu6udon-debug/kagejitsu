@@ -1,7 +1,7 @@
 import { escape as e, today } from './core.mjs';
 import { errorOptions, errorKey, referenceSuggestions } from './paper.mjs';
 import { CURRICULUM } from './study-plan.mjs';
-import { btn, form, input, select, check, grid, dec, ATTEMPT, empty } from './ui.mjs';
+import { aidField, btn, form, input, select, check, grid, dec, ATTEMPT, empty } from './ui.mjs';
 
 const sourceStatus = { verified:'確認済み', unverified:'未確認', fictional:'架空' };
 const condition = { allCorrect:'完全正答', unordered:'順不同', partial:'部分点', choice:'選択問題', other:'特殊配点', unknown:'条件未確認' };
@@ -35,6 +35,7 @@ export function paperForm(template, paper, row, plan) {
     (paper.choiceGroups ?? []).map((group,i) => `<fieldset class="paper-fields"><legend>選択問題 ${i+1}（${group.count}問を選択）</legend>
       <div class="actions">${group.sections.map(number=>marks('大問 '+number,'choice',number,paper.selected.includes(number))).join('')}</div></fieldset>`).join('') +
     scoreInput('自己採点の総合得点（任意・優先）','manual',paper.manualScore,1000000) +
+    '<details><summary>自力・解説参照の記録（任意）</summary>'+aidField(row)+'</details>' +
     '<div id="paper-details" tabindex="-1"></div>', {
       id:row?.id,
       actions:'<output id="paper-score" class="muted" aria-live="polite"></output>',

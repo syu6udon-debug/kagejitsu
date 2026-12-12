@@ -136,7 +136,11 @@ function blankPractice(values={}) {
 const splitLines = raw => raw.split(/\r?\n/).filter(s=>s.trim()).map(s=>s.split(/[|｜]/).map(v=>v.trim()));
 const requiredNumber = v => v == null || v === '' ? NaN : Number(v);
 const reviewMarks = {'mark-x':'×','mark-part':'△','mark-ok':'○'};
-function savePractice(next,row) {
+function savePractice(next,row,data) {
+  if (data?.has('aid')) {
+    if (data.get('aid')) row.aid=data.get('aid');
+    else delete row.aid;
+  }
   upsert(next.practices,row);
   if (row.paper) {
     const missed = new Map(selectedErrors(row.paper).map(item=>[item.key,item]));
@@ -277,6 +281,7 @@ function completeFocus(next,key,minutes,note,subject) {
   postFocusTime(next,plan,minutes,id(),today(),subject);
   plan.done=true;
   plan.completedNote=note;
+  plan.completedOn=today();
 }
 function showProgress(key,minutes) {
   modal('学習結果',focusSummary(state,find('plans',key),minutes));
@@ -299,7 +304,7 @@ const actions = {
     change(next=>{
       const existing=state.timer;
       next.timer=existing ? {...existing,elapsed:timerElapsed(existing,now),started:existing.started===null?now:null} :
-        {planId:key,subject:planSubject(plan),date:today(now),limit:0,elapsed:0,started:now};
+        {planId:key,subject:planSubject(plan,state),date:today(now),limit:0,elapsed:0,started:now};
     });
     openFocus(key);
   },
@@ -591,7 +596,7 @@ const submissions = {
       ...find('practices',k), ...strings(data,'date attempt'), score,max,paper,
     });
     change(next=>{
-      savePractice(next,row);
+      savePractice(next,row,data);
       if (key) completeFocus(next,key,minutes,score===null?'得点未入力':`${score} / ${max} 点`,row.subject);
       else if (plan) next.plans.find(item=>item.id===plan.id).done=true;
     });
@@ -611,7 +616,7 @@ const submissions = {
     const row=blankPractice({...find('practices',k),...values,...(key && {planId:key}),score:number(data,'score'),max:number(data,'max'),
       estimated:values.mode==='secondary'&&data.has('estimated'),shortage:data.has('shortage'),minutes:Number(data.get('minutes')),details});
     change(next=>{
-      savePractice(next,row);
+      savePractice(next,row,data);
       if (key) completeFocus(next,key,minutes,`${row.score} / ${row.max} 点`,row.subject);
     });
     if (key) showProgress(key,minutes);
@@ -620,7 +625,7 @@ const submissions = {
   book:(data,k)=>{
     const old=find('books',k);
     const row={id:k||id(),...old,...strings(data,'title subject edition unit pages linked'),
-      numbers:[...new Set([...(old?.numbers??[]),...expandNumbers(data.get('numbers'))])]};
+      preferred:data.has('preferred'),numbers:[...new Set([...(old?.numbers??[]),...expandNumbers(data.get('numbers'))])]};
     change(next=>{
       upsert(next.books,row);
       for (const item of next.reviews.filter(r=>r.bookId===row.id)) {
@@ -694,7 +699,7 @@ const submissions = {
     const {key,result}=resultDraft;
     if (k!==key.id) throw Error('再度採点してください。');
     if (key.demo) { actions.auto(); return; }
-    const row=blankPractice({title:key.title,subject:key.subject,year:String(key.year),type:key.type,
+    const row=blankPractice({answerKeyId:key.id,title:key.title,subject:key.subject,year:String(key.year),type:key.type,
       mode:data.get('mode'),date:data.get('date'),attempt:data.get('attempt'),...result});
     change(next=>savePractice(next,row)); resultDraft=null; finish();
   },
@@ -706,8 +711,10 @@ const submissions = {
   },
   session:(data,k)=>{
     const row={id:k||id(),...strings(data,'subject date'),minutes:number(data,'minutes')};
+    if (data.get('activity')) row.activity=data.get('activity');
     const planId=data.get('planId');
     if (planId && find('plans',planId)?.date!==row.date && find('sessions',k)?.planId!==planId) throw Error('学習日と同じ日の計画を選んでください。');
+    if (planId && state.timer?.planId===planId && !k) throw Error('この予定を計測中です。学習画面から時間を保存してください。');
     if (planId) row.planId=planId;
     change(next=>{
       upsert(next.sessions,row);

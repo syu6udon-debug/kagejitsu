@@ -2,7 +2,13 @@ import { today, timerElapsed, daysUntil } from './core.mjs';
 import { dayLimit, proposalsForDay, timeBudget, startedIds, examDate, runKey } from './study-plan.mjs';
 
 export const focusAuto = settings => settings.focusAuto ?? Boolean(settings.weeklyMinutes);
-export const planSubject = plan => plan.auto?.subject || '学習';
+export function planSubject(plan,state) {
+  if (plan.auto?.kind==='review' && state) {
+    const subjects=new Set(focusReviews(state,plan).map(r=>r.subject));
+    if (subjects.size===1) return [...subjects][0];
+  }
+  return plan.auto?.subject || '学習';
+}
 export const focusStarted = (state,plan) => startedIds(state).has(plan.id);
 export function todayDrafts(state, date=today()) {
   if (!focusAuto(state.settings) || state.focusDay===date || state.plans.some(p=>p.date===date)) return [];
@@ -48,7 +54,7 @@ export function focusReviews(state, plan) {
 
 export const measuredMinutes = (timer,now=Date.now()) => Math.min(1440,Math.round(timerElapsed(timer,now)/600)/100);
 
-export function postFocusTime(state, plan, minutes, key, date=today(), subject=planSubject(plan)) {
+export function postFocusTime(state, plan, minutes, key, date=today(), subject=planSubject(plan,state)) {
   if (!Number.isFinite(minutes) || minutes<0 || minutes>1440) throw Error('学習時間は0〜1440分で入力してください。');
   if (minutes>0) state.sessions.push({id:key,planId:plan.id,subject,date,minutes});
   if (state.timer?.planId===plan.id) state.timer=null;

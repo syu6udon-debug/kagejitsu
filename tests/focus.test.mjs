@@ -95,3 +95,16 @@ test('regenerating eight days after completion leaves today alone; unlogged work
   state.sessions=[{id:'s',date,minutes:5,planId:'done',subject:'物理'}];
   assert.equal(nextFocus(state,date).id,'extra');
 });
+
+test('a running or paused timer reserves only once even when a timed plan overruns',()=>{
+  const state=defaultState();
+  const day=today();
+  state.plans=[plan('clock',{date:day,minutes:20,startedAt:1})];
+  state.timer={planId:'clock',subject:'物理',date:day,elapsed:15*60000,started:null,limit:0};
+  assert.equal(timeBudget(state,state.plans,day).available,100);
+  state.timer.elapsed=25*60000;
+  assert.equal(timeBudget(state,state.plans,day).available,95);
+  postFocusTime(state,state.plans[0],25,'time',day);
+  state.plans[0].done=true;
+  assert.equal(timeBudget(state,state.plans,day).available,95);
+});

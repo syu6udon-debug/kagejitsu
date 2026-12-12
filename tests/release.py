@@ -156,9 +156,14 @@ def wait_worker(page):
 
 
 def verify_update(page, site, previous, url):
-    sources = subprocess.check_output(["git", "archive", previous, *STATIC], cwd=ROOT)
+    old_files = subprocess.check_output(["git","ls-tree","--name-only",previous],cwd=ROOT).decode().splitlines()
+    modules = ("focus.mjs","focus-ui.mjs","adaptive.mjs","timing.mjs")
+    sources = subprocess.check_output(["git","archive",previous,
+                                      *(name for name in (*STATIC,*modules) if name in old_files)],cwd=ROOT)
     with tarfile.open(fileobj=io.BytesIO(sources)) as archive:
         archive.extractall(site, filter="data")
+    if "focus.mjs" in old_files:
+        page.clock.set_fixed_time("2026-12-11T12:00:00Z")
     page.goto(url)
     wait_worker(page)
     go(page, "practice")
@@ -171,6 +176,17 @@ def verify_update(page, site, previous, url):
     field(dialog, "manual", 0)
     submit(dialog)
     expect(dialog).not_to_be_visible()
+    if "focus.mjs" in old_files:
+        go(page,"review")
+        page.get_by_role("button",name="学習計画を追加").click()
+        field(dialog,"title","架空の更新前課題")
+        field(dialog,"minutes",10)
+        submit(dialog)
+        go(page,"home")
+        page.locator("#next-action").get_by_role("button",name="学習開始").click()
+        dialog.get_by_role("button",name="時間を計測").click()
+        close(dialog)
+        go(page,"practice")
     old = state(page)
     raw = backup_bytes(page)
     assert old["version"] == 3 and old["practices"][-1]["score"] == 0
@@ -179,7 +195,7 @@ def verify_update(page, site, previous, url):
     page.evaluate("caches.open('release-unrelated')")
     old_caches = set(page.evaluate("caches.keys()"))
 
-    for path in (*STATIC,"focus.mjs","focus-ui.mjs"):
+    for path in (*STATIC,*modules):
         if (ROOT / path).is_dir():
             shutil.copytree(ROOT / path, site / path, dirs_exist_ok=True)
         else:
@@ -191,7 +207,9 @@ def verify_update(page, site, previous, url):
     assert backup_bytes(page) == raw
     caches = set(page.evaluate("caches.keys()"))
     assert "release-unrelated" in caches
-    assert old_caches - caches == {"kagejitsu-shell:v1.3.0-r2"}
+    old_shell = {key for key in old_caches if key.startswith("kagejitsu-shell:")}
+    assert len(old_shell)==1 and old_caches - caches == old_shell
+    assert caches - old_caches == {"kagejitsu-shell:v1.5.0"}
     assert len(caches - old_caches) == 1
     page.get_by_role("button", name="編集", exact=True).click()
     expect(dialog.locator('[name="missed"][value="0:0"]')).to_be_checked()
@@ -201,7 +219,20 @@ def verify_update(page, site, previous, url):
     new = state(page)
     assert new["version"] == 3 and new["reviews"] == old["reviews"]
     assert new["practices"] == old["practices"]
-    print("PASS service-worker update: v1.3.0 to v1.4.0, byte-identical storage until write, old v3 records preserved")
+    if "focus.mjs" in old_files:
+        assert new["timer"]["planId"] == new["plans"][0]["id"] == old["timer"]["planId"]
+        go(page,"home")
+        page.locator("#next-action").get_by_role("button",name="学習を再開").click()
+        expect(dialog.locator("#focus-clock")).to_be_visible()
+        field(dialog,"focusMinutes",5)
+        submit(dialog,"この課題を完了")
+        close(dialog)
+        assert len(state(page)["sessions"])==1 and not state(page)["timer"]
+        expect(page.locator("#next-action")).to_contain_text("本日の計画完了")
+        page.clock.set_fixed_time("2026-12-12T12:00:00Z")
+        page.reload()
+        expect(page.locator("#next-action")).not_to_contain_text("本日の計画完了")
+    print(f"PASS service-worker update: {previous} to v1.5.0, byte-identical storage until write, old v3 records preserved")
 
 
 
@@ -378,6 +409,7 @@ def verify_large(page, browser, device, url, temp):
 
     fresh = browser.new_context(**device)
     restored_page = fresh.new_page()
+    restored_page.clock.set_fixed_time("2026-12-12T12:00:00Z")
     restored_page.goto(url)
     wait_worker(restored_page)
     dialog = restore(restored_page,exported)
@@ -408,7 +440,8 @@ def verify_large(page, browser, device, url, temp):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--previous", default="52afa5b", help="v1.3.0 Git revision for the service-worker check")
+    parser.add_argument("--previous", default="999d936", help="v1.4.0 Git revision for the service-worker check")
+    parser.add_argument("--upgrade-only",action="store_true",help="Only check the upgrade and existing data")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright:
         temp = Path(directory)
@@ -427,8 +460,9 @@ def main():
             page.on("pageerror", lambda error: errors.append(str(error)))
             try:
                 verify_update(page,site,args.previous,url)
-                verify_template_update(page,temp)
-                verify_large(page,browser,device,url,temp)
+                if not args.upgrade_only:
+                    verify_template_update(page,temp)
+                    verify_large(page,browser,device,url,temp)
                 assert not errors, errors
             finally:
                 browser.close()

@@ -10,11 +10,11 @@ function bookTarget(state, plan) {
   if (!book) return '';
   const choices=book.outline?.chapters.flatMap(chapter=>chapter.sections.map(section=>({chapter,section}))) ?? [];
   const exact=choices.filter(({section})=>section.unit===plan.auto.unit || section.title===plan.auto.unit);
-  const found=choices.find(({section})=>section.id===plan.auto.sectionId) ?? (exact.length===1 ? exact[0] : null);
+  const found=choices.find(({section})=>section.id===plan.auto.sectionId) ?? (!plan.auto.sectionId && exact.length===1 ? exact[0] : null);
   const pages=found?.section.pages ?? found?.chapter.pages;
   const problems=found?.section.problems;
-  return [book.title,found?.chapter.title,found?.section.title,pages && 'p. '+range(pages),
-    problems?.length && '問題 '+problems.map(p=>typeof p==='string'?p:range(p)).join('、')].filter(Boolean).join(' · ');
+  return [book.title,found?.chapter.title,found?.section.title??'節未確認',pages ? 'p. '+range(pages) : book.pages || 'ページ未確認',
+    problems?.length ? '問題 '+problems.map(p=>typeof p==='string'?p:range(p)).join('、') : '問題番号未確認'].filter(Boolean).join(' · ');
 }
 function targetLine(state,plan) {
   if (plan.auto?.kind==='review') {
@@ -36,7 +36,7 @@ export function nextAction(state) {
   if (row) {
     const kind=row.auto?.run ? (row.auto.run.attempt==='redo'?'解き直し':'初見') : kindLabels[row.auto?.kind] ?? '予定';
     const target=targetLine(state,row);
-    body=`<p class="focus-meta">${e(planSubject(row))} · ${kind} · 約${row.minutes}分</p>
+    body=`<p class="focus-meta">${e(planSubject(row,state))} · ${kind} · 約${row.minutes}分</p>
       <h2>${e(row.title)}</h2>
       ${btn(focusStarted(state,row)?'学習を再開':'学習開始','focus-start',row.id,'primary')}
       ${target?`<p class="focus-target">${e(target)}</p>`:''}

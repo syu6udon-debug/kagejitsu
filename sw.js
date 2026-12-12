@@ -1,5 +1,5 @@
 const PREFIX = 'kagejitsu-shell:';
-const CACHE = PREFIX + 'v1.1.0';
+const CACHE = PREFIX + 'v1.2.0';
 const files = [
   './', './index.html', './style.css', './core.mjs', './ui.mjs', './views.mjs',
   './paper.mjs', './paper-ui.mjs', './forms.mjs', './app.mjs', './demo.mjs', './manifest.webmanifest',
@@ -8,7 +8,8 @@ const files = [
 ].map(path => new URL(path, self.registration.scope).href);
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(files)));
+  event.waitUntil(caches.open(CACHE).then(cache =>
+    cache.addAll(files.map(url => new Request(url,{cache:'reload'})))));
 });
 self.addEventListener('message', event => {
   if (event.data === 'ACTIVATE_UPDATE') event.waitUntil(self.skipWaiting());

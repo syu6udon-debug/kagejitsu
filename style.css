@@ -175,4 +175,9 @@ dialog::backdrop { background:#14231ac0 }
 }
 .dialog-status:not(:empty) { padding:8px 16px; background:var(--active); color:var(--text); font-size:.83rem }
 .paper-fields { min-width:0; margin:0; padding:10px; border:1px solid var(--line); border-radius:8px }
-.paper-fields[hidden] { display:none }
+.paper-fields legend { font-weight:700 }
+.paper-section + .paper-section { border-top:1px solid var(--line); padding-top:10px }
+form[data-form="paper"] > .actions {
+  position:sticky; bottom:0; z-index:1; border-top:1px solid var(--line);
+  margin-top:0; padding:8px 0; background:var(--surface);
+}

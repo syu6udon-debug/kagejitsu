@@ -1,4 +1,4 @@
-import { paperResult, selectedErrors, referenceSuggestions } from './paper.mjs';
+import { paperResult, paperUnitStats, selectedErrors, paperError, referenceSuggestions } from './paper.mjs';
 import {
   escape as e, today, daysUntil, EXAM_FIRST, EXAM_LAST, ordered, dueReviews, activeReviews,
   pct, targetFor, latest, unitStats, proposals, conversion,
@@ -21,10 +21,17 @@ export function chrome(page, state, storageOK) {
     <div class="actions"><small>${date}</small>${btn('', 'settings', '', 'icon-only ghost', 'settings')}</div>`;
 }
 function practiceRow(row, actions = false) {
-  const missed = row.paper ? selectedErrors(row.paper).map(item=>item.number).join('、') :
-    row.wrong || row.details.filter(d=>d.score<d.max).map(d=>d.number).join('、');
+  let detail = '';
+  if (actions) {
+    const missed = row.paper ? selectedErrors(row.paper).slice(0,5).map(item=>item.number).join('、') :
+      row.wrong || row.details.filter(d=>d.score<d.max).map(d=>d.number).join('、');
+    if (missed) detail = '誤答・部分点 ' + missed +
+      (row.paper?.missed.length > 5 ? ` ほか ${row.paper.missed.length-5} 問` : '');
+    else if (row.paper) detail = row.paper.confirmed && !paperResult(row.paper).conflictingConfirmation
+      ? '全問正解（丸つけ確認済み）' : '誤答未確認';
+  }
   return `<div class="row"><div><h3>${e(row.title)}</h3><small>${summaryDate(row.date)} · ${e(row.subject)} · ${e(row.type)} · ${ATTEMPT[row.attempt]}</small>
-    ${actions ? `<p><small>${MODE[row.mode]}${row.unit ? ' · ' + e(row.unit) : ''}${missed ? ' · 誤答 ' + e(missed) : ''}</small></p>` : ''}</div>
+    ${actions ? `<p><small>${MODE[row.mode]}${row.unit ? ' · ' + e(row.unit) : ''}${detail ? ' · ' + e(detail) : ''}</small></p>` : ''}</div>
     <div><div class="value">${row.score===null ? '未入力' : dec(row.score)} <small>/ ${dec(row.max)}</small></div>${row.estimated ? pill('推定') : ''}</div>
     ${actions ? `<div class="actions">${btn('編集','practice',row.id)}${btn('削除','delete-practice',row.id,'danger ghost')}</div>` : ''}</div>`;
 }
@@ -76,8 +83,8 @@ export function home(state) {
         <div class="row"><div><h3>大学入学共通テスト</h3><small>2027/01/16・17</small></div>${pill(date > EXAM_LAST ? '終了' : date >= EXAM_FIRST ? '試験当日' : 'あと ' + daysUntil(EXAM_FIRST,date) + ' 日')}</div>
         <div class="row"><div><h3>${e(first?.name || '二次試験')}</h3><small>${e(first?.department)} · ${summaryDate(first?.date)}</small></div>${pill(secondary == null ? '日程未設定' : secondary < 0 ? '終了' : 'あと ' + secondary + ' 日')}</div>
       </section>
-      <section class="panel stacked">${sectionHead('FOCUS AREAS','優先する弱点',link('分析へ','analytics'))}
-        ${weak.length ? weak.map(w => `<div class="row"><div><h3>${e(w.unit)}</h3><small>${e(w.subject)} · ${w.count} 件</small></div>${pill(pct(w.score,w.max)+'%')}</div>`).join('') : empty('単元つきの演習・教材記録がここに表示されます。','target')}
+      <section class="panel stacked">${sectionHead('FOCUS AREAS','単元の振り返り',link('分析へ','analytics'))}
+        ${weak.length ? weak.map(w => `<div class="row"><div><h3>${e(w.unit)}</h3><small>${e(w.subject)} · ${ATTEMPT[w.attempt] ?? '教材'} · ${w.count} 件${w.count<5?'（少数）':''}</small></div>${pill(pct(w.score,w.max)+'%')}</div>`).join('') : empty('単元別の誤答や得点は分析から確認できます。','target')}
       </section></div>
     </div>`;
 }
@@ -123,7 +130,7 @@ export function books(state, rows) {
 }
 function reviewRow(state, r, full = true) {
   const paper = state.practices.find(item=>item.id===r.practiceId)?.paper;
-  const error = paper && selectedErrors(paper).find(item=>item.key===r.paperKey);
+  const error = paper && paperError(paper,r.paperKey);
   const books = error ? referenceSuggestions(state,error.references).filter(item=>item.book) : [];
   const related = books.map(({book,section})=>book.title+'「'+section.title+'」').join('、');
   return `<div class="row"><div><h3>${e(r.title)} · ${e(r.number)}</h3><small>${e(r.subject)}${r.unit ? ' · ' + e(r.unit) : ''} · ${r.due ? summaryDate(r.due) : '日程なし'}
@@ -179,27 +186,26 @@ function universityCard(state, u) {
 function paperAnalysis(records) {
   const paperRows = records.filter(r=>r.paper);
   if (!paperRows.length) return '';
-  const units = new Map();
   const scoreRows = [];
   for (const row of paperRows) {
-    const {sectionScores}=paperResult(row.paper);
-    row.paper.sections.forEach((section,i)=>{
+    const {indices,sectionScores}=paperResult(row.paper);
+    for (const i of indices) {
+      const section = row.paper.sections[i];
       if (sectionScores[i]!==null) scoreRows.push(`<div class="row"><div><h3>${e(row.title)} · 大問 ${e(section.number)}</h3>
         <small>${summaryDate(row.date)} · ${e(section.field)} · ${ATTEMPT[row.attempt]}</small></div>
         ${pill(`${dec(sectionScores[i])} / ${dec(section.points)} 点（${pct(sectionScores[i],section.points)}%）`)}</div>`);
-    });
-    for (const error of selectedErrors(row.paper)) {
-      if (!error.unit) continue;
-      const key=JSON.stringify([row.subject,error.unit]);
-      const count=units.get(key) ?? {subject:row.subject,unit:error.unit,count:0};
-      count.count++;
-      units.set(key,count);
     }
   }
+  const units = paperUnitStats(paperRows).sort((a,b) =>
+    a.subject.localeCompare(b.subject,'ja') || a.unit.localeCompare(b.unit,'ja') || a.attempt.localeCompare(b.attempt));
   return `<div class="split section">${panel('大問別得点',scoreRows.join('')||empty('大問別の得点は未入力です。'))}
-    ${panel('単元別の誤答件数','<p><small>小問で選択した誤答を集計します。</small></p>'+
-      ([...units.values()].sort((a,b)=>b.count-a.count).map(r=>`<div class="row"><div><h3>${e(r.unit)}</h3><small>${e(r.subject)}</small></div>${pill(r.count+' 件')}</div>`).join('')||
-      empty('単元が分かる誤答はありません。')))}</div>`;
+    ${panel('紙の演習の単元別集計','<p><small>誤答件数は出題数にも左右されます。演習数と誤答率は全問の丸つけを確認した記録から、失点は採点を確定できた小問から集計します。</small></p>'+
+      (units.map(r=>`<div class="row"><div><h3>${e(r.unit)}</h3><small>${e(r.subject)} · ${ATTEMPT[r.attempt]}</small>
+        <p><small>演習数 ${r.count ? r.count+'問' : '未確認'} · 誤答率 ${r.rate===null ? '未算出' : pct(r.confirmedErrors,r.count)+'%（'+r.confirmedErrors+'/'+r.count+'問）'}
+        ${r.count && r.count<5 ? ' · 少数の記録' : ''}</small></p>
+        <p><small>失点 ${r.lossCount ? dec(r.loss)+'点（算出できた '+r.lossCount+'問）' : '未確定'}${r.errors>r.confirmedErrors ? ' · 全問未確認の誤答 '+(r.errors-r.confirmedErrors)+'件' : ''}</small></p>
+      </div>${pill('誤答 '+r.errors+'件')}</div>`).join('')||
+      empty('単元が分かる採点記録はありません。')))}</div>`;
 }
 export function analytics(state, flags, allTypes) {
   const records = filtered(state,flags);
@@ -207,7 +213,7 @@ export function analytics(state, flags, allTypes) {
   const latestBy = [...new Map(rows.map(r=>[r.mode+':'+r.subject,r])).keys()].map(key=>rows.find(r=>r.mode+':'+r.subject===key));
   const groups = new Set(rows.map(r=>r.mode+':'+r.subject+':'+r.type+':'+r.attempt));
   const timeline = groups.size === 1 ? rows.slice(0,12).reverse().map(r=>({date:r.date,value:pct(r.score,r.max)})) : [];
-  const units = unitStats(state,records);
+  const units = unitStats(state,records).filter(w=>!flags.subject || w.subject===flags.subject);
   const causes = Object.entries(rows.reduce((total,r)=>{ if (r.cause) total[r.cause]=(total[r.cause] ?? 0)+1; return total; },Object.create(null))).sort((a,b)=>b[1]-a[1]);
   const sessions = Object.entries(state.sessions.reduce((total,r)=>{ total[r.date]=(total[r.date] ?? 0)+r.minutes; return total; },Object.create(null))).sort((a,b)=>b[0].localeCompare(a[0])).slice(0,14);
   const common = state.settings.subjects.map(s=>({subject:s,record:latest(state,s.name,'common',r=>r.score!==null)}));
@@ -224,7 +230,7 @@ export function analytics(state, flags, allTypes) {
     }).join('') : empty('該当する演習記録はありません。')}</section>
     <div class="split section">
       ${panel('得点率の推移',groups.size>1 ? empty('科目・モード・区分・試行で絞り込むと、同じ分類の記録を比較できます。','analytics') : chart(timeline,'得点率（%）'))}
-      ${panel('単元別の正答・得点率',units.length ? units.map(w=>`<div class="row"><div><h3>${e(w.unit)} · ${e(w.subject)}</h3><small>${w.kind} · ${w.count} 件${w.count<3?'（少数）':''}${w.kind==='演習'?' · 失点 '+dec(w.max-w.score)+' 点':' · 自力正解数 '+w.score}</small></div>${pill(pct(w.score,w.max)+'%')}</div>`).join('') : empty('単元のデータがありません。'))}</div>
+      ${panel('手動・自動採点の単元別得点率／教材の自力正解率',units.length ? units.map(w=>`<div class="row"><div><h3>${e(w.unit)} · ${e(w.subject)}</h3><small>${ATTEMPT[w.attempt] ?? w.kind} · ${w.count} 件${w.count<5?'（少数）':''}${w.kind==='演習'?' · 失点 '+dec(w.max-w.score)+' 点':' · 自力正解数 '+w.score}</small></div>${pill(pct(w.score,w.max)+'%')}</div>`).join('') : empty('単元のデータがありません。'))}</div>
     ${paperAnalysis(records)}
     <div class="split section">
       ${panel('試行別・試験区分別の平均得点率','<p><small>異なる試験や科目では、難易度・出題範囲が異なります。</small></p>'+aggregate(rows,Object.keys(ATTEMPT),'attempt',ATTEMPT)+aggregate(rows,allTypes,'type'))}

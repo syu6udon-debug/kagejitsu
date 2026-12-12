@@ -98,9 +98,9 @@ export function settingsForm(state) {
 }
 export function autoPicker(state,demo) {
   const keys=[demo,...state.keys];
-  return `<p class="muted">正答JSONを読み込むか、架空データで採点機能を試せます。</p>`+
+  return `<p class="muted">演習が終わったら解答を入力してください。正答JSONを読み込むか、架空データで採点を試せます。</p>`+
     form('auto-open',select('採点する試験','key',keys.map(k=>[k.id,`${k.year}｜${k.title}${k.demo?'（架空・成績に保存されません）':''}`]),keys[0].id),
-      {submit:'解答を入力',actions:btn('正答JSONを読み込む','key-import')+btn('正答未登録なら手動入力','practice')})+
+      {submit:'演習後の解答を入力',actions:btn('正答JSONを読み込む','key-import')+btn('正答未登録なら手動入力','practice')})+
     (state.keys.length ? '<details><summary>登録済み正答データを管理</summary>'+state.keys.map(k=>
       `<div class="row"><span>${e(k.title)}</span>${btn('削除','delete-key',k.id,'danger ghost')}</div>`).join('')+'</details>':'');
 }

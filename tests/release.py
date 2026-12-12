@@ -1,0 +1,367 @@
+"""Release checks with synthetic data and a real service-worker upgrade."""
+import argparse
+import io
+import json
+import os
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import threading
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from time import perf_counter
+
+from playwright.sync_api import expect, sync_playwright
+
+from browser import close, field, go, state, submit
+
+ROOT = Path(__file__).resolve().parents[1]
+STATIC = (
+    "index.html", "style.css", "app.mjs", "core.mjs", "ui.mjs", "views.mjs",
+    "forms.mjs", "paper.mjs", "paper-ui.mjs", "demo.mjs",
+    "manifest.webmanifest", "sw.js", "assets", "templates",
+)
+KEY = "kagejitsu:state:v1"
+
+
+class QuietHandler(SimpleHTTPRequestHandler):
+    def log_message(self, *_args):
+        pass
+
+
+def put_json(path, data):
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def backup_bytes(page):
+    return page.evaluate("(key) => localStorage.getItem(key)", KEY)
+
+
+def exercise_run(round_number):
+    return {
+        "round": round_number,
+        "additive": True,
+        "sections": [
+            {
+                "number": str(major + 1), "points": 7, "field": f"架空分野{major + 1}",
+                "references": [{"bookId": "load-book-1", "sectionId": f"c1-s{major % 4 + 1}"}],
+                "questions": [
+                    {
+                        "number": f"問{minor + 1}", "points": 1,
+                        "unit": f"検証用単元{major + 1}-{minor % 3 + 1}",
+                        "answerNumbers": [str(major * 7 + minor + 1)],
+                        "grading": {"kind": "fixed"},
+                    }
+                    for minor in range(7)
+                ],
+            }
+            for major in range(5)
+        ],
+    }
+
+
+def material(id_, title, category, rounds):
+    return {
+        "id": id_, "title": title, "publisher": "架空出版社", "year": 2026,
+        "subject": "物理", "type": category, "mode": "common",
+        "source": {"description": "公開前の容量・動作確認用に生成", "status": "fictional"},
+        "runs": [exercise_run(round_number) for round_number in rounds],
+    }
+
+
+def batch(templates):
+    return {"kind": "practice-templates", "version": 1, "templates": templates}
+
+
+def outline_batch():
+    return {
+        "kind": "reference-books", "version": 1,
+        "books": [
+            {
+                "id": f"load-book-{book}", "title": f"架空の参考書 {book}",
+                "subject": "物理", "edition": "負荷試験用",
+                "chapters": [
+                    {
+                        "title": f"架空の第{chapter}章",
+                        "sections": [
+                            {
+                                "id": f"c{chapter}-s{section}", "title": f"架空の第{section}節",
+                                "pages": {"from": chapter * 10 + section, "to": chapter * 10 + section + 1},
+                                "problems": [{"from": section * 10, "to": section * 10 + 9}],
+                            }
+                            for section in range(1, 5)
+                        ],
+                    }
+                    for chapter in range(1, 9)
+                ],
+            }
+            for book in range(1, 9)
+        ],
+    }
+
+
+def elapsed(label, action):
+    started = perf_counter()
+    result = action()
+    print(f"{label}: {perf_counter() - started:.2f} s")
+    return result
+
+
+def import_file(page, button, path):
+    page.get_by_role("button", name=button, exact=True).click()
+    dialog = page.locator("dialog")
+    dialog.get_by_label("JSONファイル").set_input_files(path)
+    return dialog
+
+
+def restore(page, path):
+    page.locator("#topbar").get_by_role("button",name="設定").click()
+    page.locator("dialog").get_by_role("button",name="JSONを復元").click()
+    dialog = page.locator("dialog")
+    dialog.get_by_label("JSONファイル").set_input_files(path)
+    page.once("dialog", lambda prompt: prompt.accept())
+    submit(dialog, "内容を確認して復元")
+    return dialog
+
+
+def wait_worker(page):
+    page.wait_for_function("navigator.serviceWorker.controller !== null", polling=100)
+
+
+def verify_update(page, site, previous, url):
+    sources = subprocess.check_output(["git", "archive", previous, *STATIC], cwd=ROOT)
+    with tarfile.open(fileobj=io.BytesIO(sources)) as archive:
+        archive.extractall(site, filter="data")
+    page.goto(url)
+    wait_worker(page)
+    go(page, "practice")
+    dialog = import_file(page, "演習テンプレートJSONを読み込む", site / "templates/practice-templates.json")
+    submit(dialog, "読み込む")
+    expect(dialog.get_by_label("教材・試験回",exact=True)).to_be_visible()
+    submit(dialog, "入力へ")
+    dialog.get_by_label("記録方法").select_option("errors")
+    dialog.locator('[name="missed-0:0"]').check()
+    field(dialog, "manual", 0)
+    submit(dialog)
+    expect(dialog).not_to_be_visible()
+    old = state(page)
+    raw = backup_bytes(page)
+    assert old["version"] == 2 and old["practices"][-1]["score"] == 0
+    assert old["practices"][-1]["paper"]["entry"] == "errors"
+    assert len(old["reviews"]) == 1
+    page.evaluate("caches.open('release-unrelated')")
+    old_caches = set(page.evaluate("caches.keys()"))
+
+    for path in STATIC:
+        if (ROOT / path).is_dir():
+            shutil.copytree(ROOT / path, site / path, dirs_exist_ok=True)
+        else:
+            shutil.copy2(ROOT / path, site / path)
+    page.evaluate("navigator.serviceWorker.ready.then(registration => registration.update())")
+    with page.expect_navigation():
+        page.get_by_role("button", name="更新を適用", exact=True).click()
+    wait_worker(page)
+    assert backup_bytes(page) == raw
+    caches = set(page.evaluate("caches.keys()"))
+    assert "release-unrelated" in caches
+    assert old_caches - caches == {"kagejitsu-shell:v1.1.0"}
+    assert len(caches - old_caches) == 1
+    page.get_by_role("button", name="編集", exact=True).click()
+    expect(dialog.locator('[name="missed"][value="0:0"]')).to_be_checked()
+    expect(dialog.locator('[name="manual"]')).to_have_value("0")
+    submit(dialog)
+    expect(dialog).not_to_be_visible()
+    new = state(page)
+    assert new["version"] == 3 and new["reviews"] == old["reviews"]
+    old_record = old["practices"][0]
+    del old_record["paper"]["entry"]
+    old_record["paper"]["selected"] = []
+    assert new["practices"] == old["practices"]
+    print("PASS service-worker update: v1.1.0 to current, byte-identical storage until write, v2 migration preserved")
+
+
+def populate_history(page, path):
+    synthetic = page.evaluate("""async key => {
+        const {paperSnapshot, paperResult, selectedErrors} = await import('./paper.mjs');
+        const state = JSON.parse(localStorage.getItem(key));
+        const base = state.practices[0];
+        let n = 0;
+        for (const template of state.practiceTemplates.filter(t => t.id.startsWith('load-'))) {
+          for (const run of template.runs) {
+            const paper = {...paperSnapshot(template,run), selected:[], scores:run.sections.map(() => null),
+              missed:['0:0','1:1','2:2','3:3','4:4'], confirmed:true, manualScore:null};
+            const {score,max} = paperResult(paper);
+            const id = 'release-record-'+(++n);
+            state.practices.push({...base,id,paper,score,max,created:base.created+n,
+              title:template.title+' 第'+run.round+'回',attempt:n%2?'first':'redo'});
+            for (const error of selectedErrors(paper)) {
+              state.reviews.push({...state.reviews[0],id:id+'-'+error.key,practiceId:id,paperKey:error.key,
+                title:template.title,number:error.number,unit:error.unit});
+            }
+          }
+        }
+        return state;
+    }""", KEY)
+    assert len(synthetic["practices"]) == 94 and len(synthetic["reviews"]) == 466
+    dialog = restore(page, put_json(path, synthetic))
+    expect(dialog).not_to_be_visible()
+    assert state(page) == synthetic
+
+
+def verify_large(page, browser, device, url, temp):
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Emulation.setCPUThrottlingRate", {"rate": 4})
+    material_button = "演習テンプレートJSONを読み込む"
+    past = [material(f"load-past-{i:03}", f"架空の過去問 {i:03}", "共通テスト過去問", [1]) for i in range(1, 76)]
+    mock = [material(f"load-mock-{i}", f"架空の予想問題集 {i}", "予想問題集", range(1, 7)) for i in range(1, 4)]
+    good = put_json(temp / "large.json", batch(past + mock))
+    refs = put_json(temp / "refs.json", outline_batch())
+
+    dialog = import_file(page, material_button, good)
+
+    def install_templates():
+        submit(dialog, "読み込む")
+        expect(dialog.get_by_label("教材・試験回",exact=True)).to_be_visible(timeout=15000)
+
+    elapsed("Import 75 past rounds + 18 mock rounds", install_templates)
+    assert len(state(page)["practiceTemplates"]) == 79  # Includes the two original rounds.
+    assert dialog.get_by_label("教材・試験回",exact=True).locator("option").count() == 95
+    close(dialog)
+
+    go(page, "library")
+    dialog = import_file(page, "参考書の目次JSONを読み込む", refs)
+    submit(dialog, "読み込む")
+    expect(dialog).not_to_be_visible()
+    assert len(state(page)["books"]) == 8
+    elapsed("Restore 94 attempts and 466 review candidates", lambda: populate_history(page,temp / "history.json"))
+    stored = backup_bytes(page)
+    utf8_bytes = len(stored.encode("utf-8"))
+    code_units = len(stored.encode("utf-16-le")) // 2
+    print(f"Stored UTF-8 bytes: {utf8_bytes}; UTF-16 code units: {code_units}")
+
+    def open_last_run():
+        go(page, "practice")
+        page.get_by_role("button",name="テンプレートから記録").click()
+        dialog.get_by_label("教材・試験回を検索").fill("過去問 ０７５")
+        expect(dialog.get_by_label("教材・試験回",exact=True).locator("option")).to_have_count(1)
+        submit(dialog, "入力へ")
+        expect(dialog.get_by_role("heading", name="架空の過去問 075 第1回")).to_be_visible()
+
+    elapsed("Find a round and open spoiler-free input", open_last_run)
+    elapsed("Reveal 35 question fields", lambda: dialog.get_by_role("button",name="丸つけ後の詳細を表示").click())
+    assert dialog.locator('[name="missed"]').count() == 35
+    assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+    assert dialog.evaluate("node => node.scrollWidth <= node.clientWidth + 1")
+    close(dialog)
+    elapsed("Render analytics for 94 attempts", lambda: go(page,"analytics"))
+    expect(page.get_by_role("heading",name="紙の演習の単元別集計")).to_be_visible()
+    elapsed("Render review for 466 candidates", lambda: go(page,"review"))
+    assert page.locator("#main .row").count() >= 466
+
+    cdp.send("Emulation.setCPUThrottlingRate", {"rate": 1})
+    page.locator("#topbar").get_by_role("button",name="設定").click()
+    exported = temp / "export.json"
+    with page.expect_download() as info:
+        page.locator("dialog").get_by_role("button",name="JSONを保存").click()
+    info.value.save_as(exported)
+    assert json.loads(exported.read_text(encoding="utf-8")) == json.loads(stored)
+    print(f"Exported JSON: {exported.stat().st_size} bytes")
+    close(dialog)
+
+    go(page, "practice")
+    broken = temp / "bad-syntax.json"
+    broken.write_text('{"kind"',encoding="utf-8")
+    dialog = import_file(page, material_button, broken)
+    submit(dialog, "読み込む")
+    expect(dialog.get_by_role("alert")).to_contain_text("JSONを読み取れませんでした")
+    assert backup_bytes(page) == stored
+    close(dialog)
+
+    reserve = page.evaluate("""() => {
+        let low = 0, high = 12 * 1024 ** 2;
+        while (high - low > 128) {
+          const n = Math.floor((high + low) / 2);
+          try { localStorage.setItem('release-reserve', 'x'.repeat(n)); low = n; }
+          catch (error) {
+            if (error.name !== 'QuotaExceededError') throw error;
+            high = n;
+          }
+        }
+        return low;
+    }""")
+    assert 0 < reserve < 12 * 1024**2 - 128
+    print(f"Additional ASCII code units before Chromium quota: {reserve} (within 128)")
+    extra = material("release-quota", "架空の容量試験", "模擬試験", [1])
+    dialog = import_file(page, material_button, put_json(temp / "quota.json", batch([extra])))
+    submit(dialog, "読み込む")
+    expect(dialog.get_by_role("alert")).to_contain_text("保存容量を超えました")
+    assert backup_bytes(page) == stored
+    close(dialog)
+
+    oversized = json.loads(stored)
+    oversized["practiceTemplates"].append(extra)
+    dialog = restore(page, put_json(temp / "quota-backup.json", oversized))
+    expect(dialog.get_by_role("alert")).to_contain_text("保存容量を超えました")
+    assert backup_bytes(page) == stored
+    close(dialog)
+    page.reload()
+    expect(page.get_by_role("heading",name="演習履歴")).to_be_visible()
+    assert backup_bytes(page) == stored
+    page.evaluate("localStorage.removeItem('release-reserve')")
+    print("PASS real QuotaExceededError: failed import and restore preserved the existing value byte-for-byte")
+
+    fresh = browser.new_context(**device)
+    restored_page = fresh.new_page()
+    restored_page.goto(url)
+    wait_worker(restored_page)
+    dialog = restore(restored_page,exported)
+    expect(dialog).not_to_be_visible()
+    assert state(restored_page) == json.loads(stored)
+    restored_page.context.set_offline(True)
+    restored_page.reload()
+    go(restored_page,"practice")
+    restored_page.get_by_role("button",name="テンプレートから記録").click()
+    dialog.get_by_label("教材・試験回",exact=True).select_option("load-past-075:1")
+    submit(dialog,"入力へ")
+    field(dialog,"manual",0)
+    submit(dialog)
+    expect(dialog).not_to_be_visible()
+    records = state(restored_page)["practices"]
+    assert len(records) == 95 and records[-1]["score"] == 0
+    print("PASS full backup/restore to a fresh browser, then successful offline zero-point record")
+    fresh.close()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--previous", default="4f179da", help="v1.1.0 Git revision for the service-worker check")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright:
+        temp = Path(directory)
+        site = temp / "kagejitsu"
+        site.mkdir()
+        handler = partial(QuietHandler,directory=temp)
+        with ThreadingHTTPServer(("127.0.0.1",0),handler) as server:
+            threading.Thread(target=server.serve_forever,daemon=True).start()
+            url = f"http://127.0.0.1:{server.server_port}/kagejitsu/"
+            browser = playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_BIN","/usr/bin/chromium"))
+            device = playwright.devices["iPhone 13"]
+            page = browser.new_context(**device).new_page()
+            page.set_default_timeout(15000)
+            page.clock.set_fixed_time("2026-12-12T12:00:00Z")
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            try:
+                verify_update(page,site,args.previous,url)
+                verify_large(page,browser,device,url,temp)
+                assert not errors, errors
+            finally:
+                browser.close()
+                server.shutdown()
+
+
+if __name__ == "__main__":
+    main()

@@ -9,8 +9,8 @@ import {
 } from './forms.mjs';
 import { btn, form } from './ui.mjs';
 import demo from './demo.mjs';
-import { importBatch, paperSnapshot, paperResult, selectedErrors } from './paper.mjs';
-import { paperTitle, paperPicker, paperForm, readPaperForm, outlineBody, referenceBody } from './paper-ui.mjs';
+import { importBatch, paperSnapshot, validatePaper, paperResult, selectedErrors, paperError } from './paper.mjs';
+import { paperTitle, paperPicker, paperOptions, paperForm, paperDetails, readPaperForm, outlineBody, referenceBody } from './paper-ui.mjs';
 
 const STORAGE_KEY = 'kagejitsu:state:v1';
 const main = document.querySelector('#main');
@@ -65,7 +65,6 @@ function modal(title, body) {
   tick();
 }
 function persist(next, { restore=false } = {}) {
-  validateState(next);
   if (readError && !restore) throw Error('保存データを読み込めないため、先にバックアップを復元してください。');
   try {
     if (!restore && localStorage.getItem(STORAGE_KEY) !== stored) throw Error('別の画面でデータが更新されました。この画面を閉じて、もう一度開いてください。');
@@ -73,7 +72,8 @@ function persist(next, { restore=false } = {}) {
     localStorage.setItem(STORAGE_KEY,payload);
     stored=payload;
   } catch (error) {
-    if (error.name === 'QuotaExceededError' || error.name === 'SecurityError') throw Error('端末に保存できませんでした。ブラウザの保存設定と空き容量を確認してください。');
+    if (error.name === 'QuotaExceededError') throw Error('端末の保存容量を超えました。既存の記録は保持されています。設定からJSONを保存できます。');
+    if (error.name === 'SecurityError') throw Error('端末に保存できませんでした。ブラウザの保存設定を確認してください。');
     throw error;
   }
   state=next;
@@ -83,7 +83,7 @@ function persist(next, { restore=false } = {}) {
 function change(update) {
   const next=structuredClone(state);
   update(next);
-  persist(next);
+  persist(validateState(next));
 }
 function finish(message='保存しました。') {
   dialog.close();
@@ -168,23 +168,50 @@ function batchModal(kind) {
     {id:kind,submit:'読み込む'}));
 }
 function openPaper(template, paper, row) {
-  paperDraft = { template, paper };
+  paperDraft = {
+    template, paper,
+    expanded: paper.confirmed || paper.missed.length > 0 || paper.scores.some(score => score !== null),
+    scores: paper.scores.slice(), missed: new Set(paper.missed), confirmed: paper.confirmed,
+  };
   modal(row?'演習記録を編集':paperTitle(template,paper.round),paperForm(template,paper,row));
-  updatePaper(dialog.querySelector('[data-form="paper"]'));
+  renderPaperDetails(dialog.querySelector('[data-form="paper"]'));
+}
+function renderPaperDetails(target) {
+  const draft = paperDraft;
+  for (const field of target.querySelectorAll('[data-section-score]')) draft.scores[Number(field.dataset.sectionScore)] = field.value;
+  for (const mark of target.querySelectorAll('[name="missed"]')) {
+    if (mark.checked) draft.missed.add(mark.value);
+    else draft.missed.delete(mark.value);
+  }
+  const paper = readPaperForm(new FormData(target), draft.paper);
+  const details = target.querySelector('#paper-details');
+  if (draft.expanded) {
+    const result = paperResult(paper);
+    details.innerHTML = result ? paperDetails(draft.template,paper,result,draft) :
+      '<p class="muted">選択問題を指定の数だけ選ぶと、記録する大問の詳細が表示されます。</p>';
+  } else {
+    details.innerHTML = `<p><small>演習・丸つけが済んだら、大問別得点や誤答を記録できます。</small></p>
+      ${btn('丸つけ後の詳細を表示','paper-reveal')}`;
+  }
+  updatePaper(target);
 }
 function updatePaper(target) {
-  for (const fieldset of target.querySelectorAll('[data-entry]')) {
-    fieldset.hidden = fieldset.disabled = fieldset.dataset.entry !== target.elements.entry.value;
+  const paper = readPaperForm(new FormData(target), paperDraft.paper);
+  const result = paperResult(paper);
+  const output = target.querySelector('#paper-score');
+  target.elements.manual.max = result?.max ?? 1000000;
+  let message = '各組で指定された数の大問を選んでください。';
+  if (result) {
+    if (target.querySelector('input:invalid[type="number"]')) message = '配点の範囲内で入力してください（小数は2桁まで）。';
+    else if (result.score === null) message = `総合得点：未入力（${result.max} 点満点）`;
+    else {
+      message = `総合 ${result.score} / ${result.max} 点`;
+      if (paper.manualScore !== null && result.subtotal !== null && result.subtotal !== paper.manualScore) {
+        message += `（大問の合計 ${result.subtotal} 点。自己採点の総合点を採用）`;
+      } else if (result.useInferred) message += ` · 失点 ${Math.round((result.max-result.score)*100)/100} 点`;
+    }
   }
-  const output=target.querySelector('#paper-score');
-  try {
-    const paper=readPaperForm(new FormData(target),paperDraft.paper);
-    const result=paperResult(paper);
-    output.textContent=result.score===null ? '総合得点：未入力' :
-      `総合 ${result.score} / ${result.max} 点${paper.entry==='errors'&&paper.manualScore===null ? ` · 失点 ${Math.round((result.max-result.score)*100)/100} 点` : ''}`;
-  } catch {
-    output.textContent=target.elements.entry.value==='total' && !target.elements.total.value ? '総合得点：未入力' : '配点の範囲内で入力してください。';
-  }
+  if (output.value !== message) output.value = message;
 }
 function importModal(type) {
   const backup=type==='import';
@@ -202,6 +229,12 @@ const actions = {
     else modal(k?'演習記録を編集':'演習を記録',practiceForm(state,row));
   },
   'paper-pick':()=>modal('テンプレートから記録',paperPicker(state)),
+  'paper-reveal':()=>{
+    paperDraft.expanded = true;
+    const target = dialog.querySelector('[data-form="paper"]');
+    renderPaperDetails(target);
+    target.querySelector('#paper-details').focus();
+  },
   'template-import':()=>batchModal('practice-templates'),
   'outline-import':()=>batchModal('reference-books'),
   outline:k=>{
@@ -214,7 +247,7 @@ const actions = {
   'review-edit':k=>{
     const review=find('reviews',k);
     const paper=find('practices',review?.practiceId)?.paper;
-    const references=paper && selectedErrors(paper).find(item=>item.key===review.paperKey)?.references;
+    const references=paper && paperError(paper,review.paperKey)?.references;
     modal(k?'復習の詳細':'復習問題を追加',referenceBody(state,references)+reviewForm(state,review));
   },
   plan:k=>modal(k?'学習計画を編集':'学習計画を追加',planForm(find('plans',k))),
@@ -248,7 +281,7 @@ const actions = {
       else toast('テキストを選択しました。端末のコピー操作を使ってください。');
     }
   },
-  export:()=>download(`kagejitsu-${today()}.json`,JSON.stringify(state,null,2),'application/json'),
+  export:()=>download(`kagejitsu-${today()}.json`,JSON.stringify(state),'application/json'),
   csv:()=>download(`kagejitsu-${today()}.csv`,csv(state.practices),'text/csv;charset=utf-8'),
   import:()=>importModal('import'),
   'key-import':()=>importModal('key-import'),
@@ -302,8 +335,8 @@ const parseWeights = raw => splitLines(raw).map(([subject,rawMax,points,...extra
   return {subject,rawMax:requiredNumber(rawMax),points:requiredNumber(points)};
 });
 const submissions = {
-  'batch-import':async(data,kind)=>{
-    const values=importBatch(await readJSON(data),kind);
+  'batch-import':async(data,kind,formElement)=>{
+    const values=importBatch(await readJSON(data,formElement),kind);
     const templates=kind==='practice-templates';
     const existing=templates ? state.practiceTemplates : state.books.filter(b=>b.outline).map(b=>b.outline);
     const replacements=values.filter(item=>existing.some(old=>old.id===item.id)).length;
@@ -328,13 +361,17 @@ const submissions = {
     const template=find('practiceTemplates',key);
     const run=template?.runs.find(r=>r.round===Number(round));
     if (!run) throw Error('教材と試験回を選び直してください。');
-    openPaper(template,{...paperSnapshot(template,run),entry:'total',scores:run.sections.map(()=>null),
+    openPaper(template,{...paperSnapshot(template,run),selected:[],scores:run.sections.map(()=>null),
       missed:[],confirmed:false,manualScore:null});
   },
   paper:(data,k)=>{
     const {template,paper:snapshot}=paperDraft;
-    const paper=readPaperForm(data,snapshot);
-    const {score,max}=paperResult(paper);
+    const paper=validatePaper(readPaperForm(data,snapshot));
+    const {score,max,conflictingConfirmation}=paperResult(paper);
+    if (conflictingConfirmation) throw Error('失点がある場合は誤答を選ぶか、全問の丸つけ完了のチェックを外してください。');
+    if (score===null && !paper.confirmed && !paper.missed.length && paper.scores.every(value=>value===null)) {
+      throw Error('得点・誤答を入力するか、全問の丸つけ完了を確認してください。');
+    }
     const row=blankPractice({
       mode:template.mode, type:template.type, title:paperTitle(template,paper.round), subject:template.subject, year:String(template.year),
       ...find('practices',k), ...strings(data,'date attempt'), score,max,paper,
@@ -401,14 +438,14 @@ const submissions = {
     });
     change(next=>{ next.settings.subjects=subjects; }); finish();
   },
-  import:async data=>{
-    const incoming=validateState(await readJSON(data));
+  import:async(data,key,formElement)=>{
+    const incoming=validateState(await readJSON(data,formElement));
     if (!window.confirm(`演習 ${incoming.practices.length} 件・教材 ${incoming.books.length} 件を含むバックアップで、この端末のデータを上書きしますか？`)) return;
     persist(incoming,{restore:true});
     finish('バックアップを復元しました。');
   },
-  'key-import':async data=>{
-    const key=validateKey(await readJSON(data));
+  'key-import':async(data,keyId,formElement)=>{
+    const key=validateKey(await readJSON(data,formElement));
     if (key.id===demo.id) throw Error('このIDは内蔵の架空データ用です。');
     if (find('keys',key.id)&&!window.confirm('同じIDの正答データを上書きしますか？')) return;
     change(next=>upsert(next.keys,key));
@@ -446,10 +483,12 @@ const submissions = {
     actions.timer(); toast('学習時間を保存しました。');
   },
 };
-async function readJSON(data) {
+async function readJSON(data, formElement) {
   const file=data.get('file');
-  if (!file?.size || file.size>15*1024*1024) throw Error('15 MB以内のJSONファイルを選択してください。');
-  try { return JSON.parse(await file.text()); }
+  if (!file?.size || file.size>15*1024*1024) throw Error('15 MiB以内のJSONファイルを選択してください。');
+  const text = await file.text();
+  if (!dialog.open || !dialog.contains(formElement)) throw Error('ファイルの読み込みを取り消しました。');
+  try { return JSON.parse(text); }
   catch { throw Error('JSONを読み取れませんでした。ファイル形式を確認してください。'); }
 }
 function tick() {
@@ -478,7 +517,7 @@ document.addEventListener('submit',async event=>{
   event.preventDefault();
   const button=event.submitter;
   if (button) button.disabled=true;
-  try { await submissions[target.dataset.form](new FormData(target),target.dataset.id); }
+  try { await submissions[target.dataset.form](new FormData(target),target.dataset.id,target); }
   catch(error) {
     const feedback=target.querySelector('.error');
     feedback.textContent=error.message; feedback.hidden=false;
@@ -489,7 +528,15 @@ function updateLibrary() {
 }
 document.addEventListener('input',event=>{
   const field=event.target;
-  if (field.form?.dataset.form==='paper') updatePaper(field.form);
+  if (field.form?.dataset.form==='paper' && field.name!=='choice') updatePaper(field.form);
+  if (field.form?.dataset.form==='paper-open' && field.name==='paper-query') {
+    const select = field.form.elements.run;
+    const current = select.value;
+    const options = paperOptions(state,field.value);
+    select.replaceChildren(...(options.length ? options.map(([key,title])=>new Option(title,key)) :
+      [new Option('一致する試験回がありません','')]));
+    if (options.some(([key])=>key===current)) select.value=current;
+  }
   if (field.name==='query'&&field.closest('[data-filter="library"]')) {
     flags.library.query=field.value; updateLibrary();
   }
@@ -510,7 +557,10 @@ document.addEventListener('change',event=>{
     }
   }
   const target=field.form;
-  if (target?.dataset.form==='paper') updatePaper(target);
+  if (target?.dataset.form==='paper' && field.name==='choice') {
+    paperDraft.confirmed = false;
+    renderPaperDetails(target);
+  }
   if (target?.dataset.form==='practice') {
     if (field.name==='mode') {
       target.querySelector('#estimated').hidden=field.value!=='secondary';
@@ -557,7 +607,7 @@ document.addEventListener('visibilitychange',()=>{
 render();
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange',()=>{ if (reloadOnUpdate) location.reload(); });
-  navigator.serviceWorker.register('./sw.js').then(reg=>{
+  navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(reg=>{
     registration=reg;
     if (reg.waiting) render();
     reg.addEventListener('updatefound',()=>{

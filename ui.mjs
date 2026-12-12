@@ -34,6 +34,7 @@ export const grid = (...fields) => `<div class="form-grid">${fields.join('')}</d
 export const form = (type, body, { id = '', submit = '保存', actions = '' } = {}) => `<form data-form="${type}" data-id="${e(id)}" class="fields">${body}<p class="error" role="alert" hidden></p><div class="actions"><button class="btn primary">${e(submit)}</button>${actions}</div></form>`;
 export const MODE = { common:'共通テスト', secondary:'二次試験', shared:'共通・二次' };
 export const ATTEMPT = { first:'初見', redo:'解き直し' };
-export const dec = n => new Intl.NumberFormat('ja-JP', { maximumFractionDigits: 1 }).format(n);
+const decimal = new Intl.NumberFormat('ja-JP', { maximumFractionDigits: 2 });
+export const dec = n => decimal.format(n);
 export const summaryDate = date => date ? date.replaceAll('-', '/') : '未設定';
 export const compactDate = date => date ? date.slice(5).replace('-', '/') : '';

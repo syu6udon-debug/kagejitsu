@@ -56,6 +56,33 @@
             },
             {"number": "2", "points": 5, "field": "熱力学"}
           ]
+        },
+        {
+          "round": 3,
+          "additive": true,
+          "choiceGroups": [{"count": 3, "sections": ["2", "3", "4", "5"]}],
+          "sections": [
+            {
+              "number": "1", "points": 10, "field": "架空の必須分野",
+              "questions": [{"number": "問1", "points": 10, "unit": "架空の基礎単元", "grading": {"kind": "fixed"}}]
+            },
+            {
+              "number": "2", "points": 10, "field": "架空の選択分野A",
+              "questions": [{"number": "問1", "points": 10, "unit": "架空の選択単元A", "grading": {"kind": "fixed"}}]
+            },
+            {
+              "number": "3", "points": 10, "field": "架空の選択分野B",
+              "questions": [{"number": "問1", "points": 10, "unit": "架空の選択単元B", "grading": {"kind": "fixed"}}]
+            },
+            {
+              "number": "4", "points": 10, "field": "架空の選択分野C",
+              "questions": [{"number": "問1", "points": 10, "unit": "架空の選択単元C", "grading": {"kind": "fixed"}}]
+            },
+            {
+              "number": "5", "points": 15, "field": "架空の選択分野D",
+              "questions": [{"number": "問1", "points": 15, "unit": "架空の選択単元D", "grading": {"kind": "partial"}}]
+            }
+          ]
         }
       ]
     }

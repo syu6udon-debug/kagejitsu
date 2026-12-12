@@ -27,7 +27,18 @@ const section = s => fields(s, 'number points field grading references questions
   optional(s.questions, q => list(q, question, 1, 100) && distinct(q, item => item.number));
 const sections = rows => list(rows, section, 1, 50) && distinct(rows, s => s.number) &&
   rows.reduce((n, s) => n + (s.questions?.length ?? 0), 0) <= 500 && points(sum(rows.map(s => s.points)));
-const run = r => fields(r, 'round additive sections') && integer(r.round, 1, 999) && optional(r.additive, x => typeof x === 'boolean') && sections(r.sections);
+function validChoices(groups, sections) {
+  if (groups === undefined) return true;
+  const numbers = new Set(sections.map(s => s.number));
+  const used = new Set();
+  return list(groups, g => fields(g, 'count sections') && list(g.sections, number => {
+    if (!numbers.has(number) || used.has(number)) return false;
+    used.add(number);
+    return true;
+  }, 2, 50) && integer(g.count, 1, g.sections.length - 1), 1, 25);
+}
+const run = r => fields(r, 'round additive sections choiceGroups') && integer(r.round, 1, 999) &&
+  optional(r.additive, x => typeof x === 'boolean') && sections(r.sections) && validChoices(r.choiceGroups, r.sections);
 const source = s => fields(s, 'description status') && label(s.description, 500) && ['verified', 'unverified', 'fictional'].includes(s.status);
 const template = t => fields(t, 'id title publisher year subject type mode source runs') && code(t.id) && label(t.title, 150) &&
   label(t.publisher) && integer(t.year, 1900, 2200) && label(t.subject) && TYPES.includes(t.type) &&
@@ -53,56 +64,135 @@ export function importBatch(data, kind) {
   return values;
 }
 
-export function paperSnapshot(template, { round, additive, sections }) {
+export function paperSnapshot(template, { round, additive, sections, choiceGroups }) {
   return {
-    templateId: template.id, round, additive: additive === true, sections: sections.map(s => ({
+    templateId: template.id, round, additive: additive === true, ...(choiceGroups && { choiceGroups }),
+    sections: sections.map(s => ({
       ...s,
       ...(s.questions && { questions: s.questions.map(({correctAnswers, ...question}) => question) }),
     })),
   };
 }
-export const paperMax = paper => sum(paper.sections.map(section=>section.points));
+// Return the original section indices so a choice never changes saved question keys.
+export function activeSectionIndices({ sections, choiceGroups = [], selected }) {
+  const chosen = new Set(selected);
+  const optionalSections = new Set(choiceGroups.flatMap(g => g.sections));
+  if (chosen.size !== selected.length || selected.some(number => !optionalSections.has(number)) ||
+      choiceGroups.some(g => g.sections.filter(number => chosen.has(number)).length !== g.count)) return null;
+  return sections.flatMap((s, i) => !optionalSections.has(s.number) || chosen.has(s.number) ? [i] : []);
+}
 export const errorOptions = s => s.questions ?? [{ number: '', references:s.references }];
 export const errorKey = (sectionIndex, questionIndex) => `${sectionIndex}:${questionIndex}`;
 const fixed = q => q.grading?.kind === 'fixed' && q.points !== undefined && (q.answerNumbers?.length ?? 1) === 1;
-export function canCalculateLoss(paper) {
-  return paper.additive && paper.sections.every(s =>
-    (!s.grading || s.grading.kind === 'fixed') && s.questions?.every(fixed) && sum(s.questions.map(q => q.points)) === s.points);
+function canCalculateLoss(paper, indices) {
+  return paper.additive && indices.every(i => {
+    const s = paper.sections[i];
+    return (!s.grading || s.grading.kind === 'fixed') && s.questions?.every(fixed) && sum(s.questions.map(q => q.points)) === s.points;
+  });
 }
+function errorAt(paper, key) {
+  const [i, j] = key.split(':').map(Number);
+  const section = paper.sections[i];
+  const question = errorOptions(section)[j];
+  return {
+    key,
+    number: question.number ? `${section.number} / ${question.number}` : section.number,
+    unit: question.unit ?? '',
+    references: question.number ? [...(question.references ?? []), ...(section.references ?? [])] : (section.references ?? []),
+  };
+}
+export const paperError = (paper, key) => paper.missed.includes(key) ? errorAt(paper, key) : null;
 export function selectedErrors(paper) {
-  const selected = new Set(paper.missed);
-  return paper.sections.flatMap((s, i) => errorOptions(s).flatMap((q, j) => selected.has(errorKey(i,j)) ? [{
-    key: errorKey(i,j),
-    number: q.number ? `${s.number} / ${q.number}` : s.number,
-    unit: q.unit ?? '',
-    references: q.number ? [...(q.references ?? []), ...(s.references ?? [])] : (s.references ?? []),
-  }] : []));
+  return paper.missed.map(key => errorAt(paper, key));
 }
-export function paperResult(paper) {
-  const validScore = (n, max) => n === null || points(n, 0, max);
+
+// v2 stored one input method at a time. Keep the data that method used.
+export function migratePaper(paper) {
+  if (!fields(paper, 'templateId round additive sections entry scores missed confirmed manualScore') ||
+      !['total', 'sections', 'errors'].includes(paper.entry) ||
+      !Array.isArray(paper.scores) || !Array.isArray(paper.missed) || typeof paper.confirmed !== 'boolean' ||
+      (paper.entry !== 'errors' && (paper.missed.length || paper.confirmed)) ||
+      (paper.entry === 'total' && paper.manualScore === null) ||
+      (paper.entry === 'sections' && paper.manualScore !== null)) throw Error('旧形式の演習記録を読み込めません。');
+  const { entry, ...record } = paper;
+  return { ...record, selected: [], scores: entry === 'sections' ? paper.scores : paper.scores.map(() => null) };
+}
+
+const validScore = (n, max) => n === null || points(n, 0, max);
+export function validatePaper(paper) {
   const s = paper?.sections;
-  if (!fields(paper, 'templateId round additive sections entry scores missed confirmed manualScore') || !code(paper.templateId) ||
+  if (!fields(paper, 'templateId round additive sections choiceGroups selected scores missed confirmed manualScore') || !code(paper.templateId) ||
       !integer(paper.round, 1, 999) || typeof paper.additive !== 'boolean' || !sections(s) ||
-      !['total', 'sections', 'errors'].includes(paper.entry) || typeof paper.confirmed !== 'boolean' ||
-      !list(paper.scores, (n) => validScore(n, 1000000), s.length, s.length) ||
-      !paper.scores.every((n,i) => validScore(n,s[i].points)) ||
+      !validChoices(paper.choiceGroups, s) || !list(paper.selected, number => label(number, 40), 0, 50) ||
+      typeof paper.confirmed !== 'boolean' || !Array.isArray(paper.scores) || paper.scores.length !== s.length ||
+      !paper.scores.every((n, i) => validScore(n, s[i].points)) ||
       !list(paper.missed, x => typeof x === 'string', 0, 550)) throw Error('大問別得点または誤答の形式が正しくありません。');
-  const keys = new Set(s.flatMap((section,i) => errorOptions(section).map((_, j) => errorKey(i,j))));
+  const indices = activeSectionIndices(paper);
+  if (!indices) throw Error('選択問題は各組で指定された数だけ選んでください。');
+  const keys = new Set(indices.flatMap(i => errorOptions(s[i]).map((_, j) => errorKey(i,j))));
   if (!distinct(paper.missed, key => key) || paper.missed.some(key => !keys.has(key))) throw Error('誤答番号を確認してください。');
-  const max = paperMax(paper);
-  if (!validScore(paper.manualScore, max) || (paper.entry === 'total' && paper.manualScore === null) ||
-      (paper.entry === 'sections' && paper.manualScore !== null)) {
+  if (paper.scores.some((score, i) => score !== null && !indices.includes(i))) throw Error('選択しなかった大問の得点は入力できません。');
+  if (!validScore(paper.manualScore, sum(indices.map(i => s[i].points)))) {
     throw Error('自己採点の得点を0点以上・満点以下で入力してください（小数は2桁まで）。');
   }
-  if (paper.entry !== 'errors' && (paper.missed.length || paper.confirmed)) throw Error('記録方法と誤答が一致しません。');
-  const canCalculate = canCalculateLoss(paper);
-  let sectionScores = paper.entry === 'sections' ? paper.scores : s.map(() => null);
-  if (paper.entry === 'errors' && paper.confirmed && canCalculate && paper.manualScore === null) {
-    const missed = new Set(paper.missed);
-    sectionScores = s.map((section,i) => sum(section.questions.filter((_,j) => !missed.has(errorKey(i,j))).map(q=>q.points)));
+  return paper;
+}
+
+export function paperResult(paper) {
+  const indices = activeSectionIndices(paper);
+  if (!indices) return null;
+  const { sections, scores, manualScore } = paper;
+  const max = sum(indices.map(i => sections[i].points));
+  const eligible = canCalculateLoss(paper, indices);
+  const missed = new Set(paper.missed);
+  const inferred = eligible && paper.confirmed
+    ? indices.map(i => sum(sections[i].questions.filter((_, j) => !missed.has(errorKey(i,j))).map(q => q.points)))
+    : null;
+  // A discrepancy with any authoritative mark makes inferred point losses unreliable.
+  const useInferred = inferred !== null &&
+    (manualScore === null || manualScore === sum(inferred)) &&
+    indices.every((i, j) => scores[i] === null || scores[i] === inferred[j]);
+  const sectionScores = scores.slice();
+  if (useInferred) {
+    indices.forEach((i, j) => { sectionScores[i] ??= inferred[j]; });
   }
-  const score = paper.manualScore ?? (sectionScores.every(n => n !== null) ? sum(sectionScores) : null);
-  return { score, max, sectionScores, canCalculate };
+  const hasAllSections = indices.every(i => sectionScores[i] !== null);
+  const subtotal = hasAllSections ? sum(indices.map(i => sectionScores[i])) : null;
+  const score = manualScore ?? subtotal;
+  const conflictingConfirmation = paper.confirmed && !missed.size &&
+    ((score !== null && score < max) || indices.some(i => scores[i] !== null && scores[i] < sections[i].points));
+  return { indices, score, max, sectionScores, subtotal, eligible, useInferred, conflictingConfirmation };
+}
+
+export function paperUnitStats(records) {
+  const units = new Map();
+  for (const { paper, subject, attempt } of records) {
+    if (!paper) continue;
+    const result = paperResult(paper);
+    const confirmed = paper.confirmed && !result.conflictingConfirmation;
+    const missed = new Set(paper.missed);
+    for (const i of result.indices) {
+      paper.sections[i].questions?.forEach((question, j) => {
+        const wrong = missed.has(errorKey(i,j));
+        if (!question.unit || (!confirmed && !wrong)) return;
+        const key = JSON.stringify([subject, question.unit, attempt]);
+        const row = units.get(key) ?? {
+          subject, unit: question.unit, attempt, errors: 0, count: 0, confirmedErrors: 0, loss: 0, lossCount: 0,
+        };
+        if (wrong) row.errors++;
+        if (confirmed) {
+          row.count++;
+          if (wrong) row.confirmedErrors++;
+        }
+        if (result.useInferred) {
+          row.lossCount++;
+          if (wrong) row.loss += cents(question.points);
+        }
+        units.set(key, row);
+      });
+    }
+  }
+  return [...units.values()].map(row => ({ ...row, loss: row.loss / 100, rate: row.count ? row.confirmedErrors / row.count : null }));
 }
 export function referenceSuggestions(state, references) {
   const unique = new Set();

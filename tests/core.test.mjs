@@ -67,7 +67,7 @@ test('backup version and field validation distinguishes zero from missing',()=>{
   state.settings.targets={'common:物理':0};
   assert.deepEqual(validateState(JSON.parse(JSON.stringify(state))),state);
   for (const invalid of [
-    {...state,version:3}, {...state,settings:{...state.settings, budget:-1}},
+    {...state,version:4}, {...state,settings:{...state.settings, budget:-1}},
     {...state,sessions:[{id:'1',subject:'物理',date:'2027-02-30',minutes:20}]},
     {...state,universities:[...state.universities,...state.universities]},
   ]) assert.throws(()=>validateState(invalid));

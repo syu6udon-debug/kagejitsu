@@ -143,7 +143,7 @@ def verify_desktop(page, temp):
     assert state(page)["practices"][0]["score"] == 72
 
     optional_practice_button(page, "自動採点")
-    submit(dialog, "解答を入力")
+    submit(dialog, "演習後の解答を入力")
     field(dialog, "q0", "２")
     field(dialog, "q1", "3,1")
     field(dialog, "q2", "0.50")
@@ -195,7 +195,7 @@ def verify_desktop(page, temp):
     dialog.get_by_label("JSONファイル").set_input_files(key)
     submit(dialog, "読み込む")
     dialog.locator('[name="key"]').select_option("browser-test-key")
-    submit(dialog, "解答を入力")
+    submit(dialog, "演習後の解答を入力")
     dialog.locator('[name="g0"]').select_option("B")
     field(dialog, "q0", 2)
     field(dialog, "q1", 3)
@@ -262,11 +262,12 @@ def verify_paper(page, temp):
     dialog.get_by_label("JSONファイル").set_input_files(fixture_dir / "reference-books.json")
     submit(dialog, "読み込む")
     expect(dialog).not_to_be_visible()
-    assert state(page)["version"] == 2
+    assert state(page)["version"] == 3
     assert state(page)["reviews"][0]["history"][0]["result"] == "×"
 
     go(page, "practice")
     template = json.loads((fixture_dir / "practice-templates.json").read_text())
+    template["templates"][0]["runs"][0]["sections"][0]["questions"][0]["correctAnswers"] = ["架空の非表示正答"]
     # A second material in the same file proves the whole batch is committed together.
     second = dict(template["templates"][0], id="another-fixture", title="架空の別教材")
     template["templates"].append(second)
@@ -281,28 +282,39 @@ def verify_paper(page, temp):
     good.write_text(json.dumps(template))
     dialog.get_by_label("JSONファイル").set_input_files(good)
     submit(dialog, "読み込む")
-    expect(dialog.get_by_label("教材・試験回")).to_be_visible()
+    expect(dialog.get_by_label("教材・試験回",exact=True)).to_be_visible()
     assert len(state(page)["practiceTemplates"]) == 2
 
-    def select_run(round_number, mode, picker_open=False):
+    def select_run(round_number, picker_open=False):
         if not picker_open:
             page.get_by_role("button",name="テンプレートから記録").click()
-        dialog.get_by_label("教材・試験回").select_option(f"fictional-physics-2026:{round_number}")
+        dialog.get_by_label("教材・試験回",exact=True).select_option(f"fictional-physics-2026:{round_number}")
         submit(dialog, "入力へ")
-        dialog.get_by_label("記録方法").select_option(mode)
+
+    def reveal():
+        dialog.get_by_role("button",name="丸つけ後の詳細を表示").click()
+
+    def error(number):
+        return dialog.locator(f'[name="missed"][value="{number}"]')
 
     def result(text):
-        return expect(dialog.locator("#paper-score")).to_have_text(text)
+        expect(dialog.locator("#paper-score")).to_have_text(text)
 
-    select_run(1,"total",picker_open=True)
-    field(dialog,"total",0)
+    expect(dialog.get_by_label("教材・試験回",exact=True).locator('option[value="fictional-physics-2026:1"]')).to_contain_text("未演習")
+    select_run(1,picker_open=True)
+    safe = dialog.inner_html()
+    for spoiler in ["等加速度運動","解答番号","運動方程式","架空の非表示正答"]:
+        assert spoiler not in safe
+    field(dialog,"manual",0)
     result("総合 0 / 20 点")
     submit(dialog)
     assert state(page)["practices"][-1]["score"] == 0
+    expect(page.get_by_text("誤答未確認",exact=False)).to_be_visible()
 
-    select_run(2,"sections")
+    select_run(2)
+    reveal()
     field(dialog,"section0",0)
-    result("総合得点：未入力")
+    result("総合得点：未入力（20 点満点）")
     submit(dialog)
     assert state(page)["practices"][-1]["score"] is None
     assert state(page)["practices"][-1]["paper"]["scores"] == [0,None]
@@ -311,29 +323,75 @@ def verify_paper(page, temp):
     result("総合 4 / 20 点")
     submit(dialog)
 
-    select_run(1,"errors")
-    dialog.locator('[name="missed-0:0"]').check()
-    result("総合得点：未入力")
-    dialog.get_by_text("丸つけ完了・選んでいない小問はすべて正解").click()
+    select_run(1)
+    reveal()
+    assert "架空の非表示正答" not in dialog.inner_html()
+    error("0:0").check()
+    result("総合得点：未入力（20 点満点）")
+    dialog.locator('[name="confirmed"]').check()
     result("総合 16 / 20 点 · 失点 4 点")
-    field(dialog,"manual",15)
-    result("総合 15 / 20 点")
-    field(dialog,"manual","")
+    field(dialog,"manual",17)
+    field(dialog,"section0",5)
+    field(dialog,"section1",10)
+    result("総合 17 / 20 点（大問の合計 15 点。自己採点の総合点を採用）")
     submit(dialog)
-    assert state(page)["practices"][-1]["score"] == 16
+    row = state(page)["practices"][-1]
+    assert row["score"] == 17
+    assert row["paper"]["scores"] == [5,10] and row["paper"]["missed"] == ["0:0"]
+    assert "correctAnswers" not in json.dumps(row["paper"])
 
-    select_run(2,"errors")
-    dialog.locator('[name="missed-1:0"]').check()
-    expect(dialog.get_by_text("配点の内訳または採点条件が未確定です。",exact=False)).to_be_visible()
-    result("総合得点：未入力")
+    select_run(2)
+    reveal()
+    error("1:0").check()
+    expect(dialog.get_by_text("誤答だけでは失点を確定できません。",exact=False)).to_be_visible()
+    dialog.locator('[name="confirmed"]').check()
+    result("総合得点：未入力（20 点満点）")
     submit(dialog)
     assert state(page)["practices"][-1]["score"] is None
 
+    select_run(3)
+    reveal()
+    result("各組で指定された数の大問を選んでください。")
+    assert "選択単元" not in dialog.inner_html()
+    for number in ["2","3","4"]:
+        dialog.locator(f'[name="choice"][value="{number}"]').check()
+    expect(dialog.get_by_text("架空の選択単元B",exact=False)).to_be_visible()
+    assert "架空の選択単元D" not in dialog.inner_html()
+    error("2:0").check()
+    dialog.locator('[name="confirmed"]').check()
+    result("総合 30 / 40 点 · 失点 10 点")
+    dialog.locator('[name="choice"][value="4"]').uncheck()
+    dialog.locator('[name="choice"][value="5"]').check()
+    assert error("2:0").is_checked()
+    assert not dialog.locator('[name="confirmed"]').is_checked()
+    result("総合得点：未入力（45 点満点）")
+    dialog.locator('[name="choice"][value="5"]').uncheck()
+    dialog.locator('[name="choice"][value="4"]').check()
+    dialog.locator('[name="confirmed"]').check()
+    submit(dialog)
+    row = state(page)["practices"][-1]
+    assert (row["score"],row["max"],row["paper"]["selected"]) == (30,40,["2","3","4"])
+    assert [r["number"] for r in state(page)["reviews"] if r["practiceId"] == row["id"]] == ["3 / 問1"]
+
+    select_run(1)
+    reveal()
+    dialog.get_by_label("試行",exact=True).select_option("redo")
+    dialog.locator('[name="confirmed"]').check()
+    result("総合 20 / 20 点 · 失点 0 点")
+    submit(dialog)
+    expect(page.get_by_text("全問正解（丸つけ確認済み）",exact=False)).to_be_visible()
+
     go(page,"analytics")
     expect(page.get_by_role("heading",name="大問別得点")).to_be_visible()
-    expect(page.get_by_role("heading",name="単元別の誤答件数")).to_be_visible()
-    expect(page.get_by_role("heading",name="等加速度運動")).to_be_visible()
+    expect(page.get_by_role("heading",name="紙の演習の単元別集計")).to_be_visible()
+    unit = page.locator(".row").filter(has=page.get_by_role("heading",name="等加速度運動",exact=True))
+    expect(unit.filter(has_text="初見")).to_contain_text("誤答率 100%（1/1問）")
+    expect(unit.filter(has_text="初見")).to_contain_text("失点 未確定")
+    expect(unit.filter(has_text="解き直し")).to_contain_text("誤答率 0%（0/1問）")
     expect(page.get_by_role("heading",name="熱力学")).to_have_count(0)
+    expect(page.get_by_role("heading",name="架空の選択単元D")).to_have_count(0)
+    expect(page.get_by_role("heading",name="架空の選択単元B")).to_be_visible()
+
     go(page,"review")
     row=page.locator(".row").filter(has_text="等加速度運動").first
     expect(row).to_contain_text("架空の物理参考書")
@@ -345,32 +403,37 @@ def verify_paper(page, temp):
     page.context.set_offline(True)
     page.reload()
     go(page,"practice")
-    select_run(1,"total")
-    field(dialog,"total",20)
+    select_run(1)
+    field(dialog,"manual",20)
     submit(dialog)
     assert state(page)["practices"][-1]["score"] == 20
     page.context.set_offline(False)
 
 
-with sync_playwright() as playwright, tempfile.TemporaryDirectory() as temp:
-    browser = playwright.chromium.launch(
-        executable_path=os.environ.get("CHROMIUM_BIN", "/usr/bin/chromium")
-    )
-    errors = []
-    desktop = browser.new_context(viewport={"width":1440,"height":900}).new_page()
-    desktop.set_default_timeout(7000)
-    desktop.on("pageerror", lambda error: errors.append(str(error)))
-    desktop.clock.set_fixed_time("2026-12-10T12:00:00Z")
-    verify_desktop(desktop, Path(temp))
-    print("PASS desktop: CRUD, validation, persistence, review, report, backup, timer, offline, key import, grading, conversion, CSV")
-    mobile = browser.new_context(**playwright.devices["iPhone 13"]).new_page()
-    mobile.set_default_timeout(7000)
-    mobile.on("pageerror", lambda error: errors.append(str(error)))
-    verify_mobile(mobile)
-    print("PASS mobile: five routes, viewport and dialog sizing (Chromium emulation)")
-    paper = browser.new_context(**playwright.devices["iPhone 13"]).new_page()
-    paper.set_default_timeout(7000)
-    paper.on("pageerror", lambda error: errors.append(str(error)))
-    verify_paper(paper, Path(temp))
-    print("PASS paper: v1 migration, atomic batch import, A/B/C, review references, analysis, offline")
-    assert not errors, errors
+def main():
+    with sync_playwright() as playwright, tempfile.TemporaryDirectory() as temp:
+        browser = playwright.chromium.launch(
+            executable_path=os.environ.get("CHROMIUM_BIN", "/usr/bin/chromium")
+        )
+        errors = []
+        desktop = browser.new_context(viewport={"width":1440,"height":900}).new_page()
+        desktop.set_default_timeout(7000)
+        desktop.on("pageerror", lambda error: errors.append(str(error)))
+        desktop.clock.set_fixed_time("2026-12-10T12:00:00Z")
+        verify_desktop(desktop, Path(temp))
+        print("PASS desktop: CRUD, validation, persistence, review, report, backup, timer, offline, key import, grading, conversion, CSV")
+        mobile = browser.new_context(**playwright.devices["iPhone 13"]).new_page()
+        mobile.set_default_timeout(7000)
+        mobile.on("pageerror", lambda error: errors.append(str(error)))
+        verify_mobile(mobile)
+        print("PASS mobile: five routes, viewport and dialog sizing (Chromium emulation)")
+        paper = browser.new_context(**playwright.devices["iPhone 13"]).new_page()
+        paper.set_default_timeout(7000)
+        paper.on("pageerror", lambda error: errors.append(str(error)))
+        verify_paper(paper, Path(temp))
+        print("PASS paper: v1 migration, spoiler control, combined results, section choices, analysis, review references, offline")
+        assert not errors, errors
+
+
+if __name__ == "__main__":
+    main()

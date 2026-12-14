@@ -30,7 +30,7 @@ export function outlineBody(state,book,filter='') {
     listing+=`<section class="section"><h3>${e(chapter.title)}${chapter.pages?' · p. '+rangeText(chapter.pages):''}</h3>
     ${visible.map(section=>{
       const mark=last(section);
-      const label=mark ? SECTION_RESULTS[mark.result]+' · '+summaryDate(mark.date) : '未記録';
+      const label=mark ? SECTION_RESULTS[mark.result]+' · '+mark.date.slice(5).replace('-','/') : '未記録';
       return `<div class="row outline-row"><div>${sectionButton(section.title,'section-open',book.id,section.id)}
         <p><small>${e(sectionDetails(section))}</small></p></div><small>${e(label)}</small></div>`;
     }).join('')}</section>`;
@@ -61,7 +61,7 @@ export function sectionRecordBody(state,target,{focus=false,timeField='',offset=
     <p><small>${last?`${e(SECTION_RESULTS[last.result])} · 最終学習 ${summaryDate(last.date)}`:'未記録'}</small></p>
     <div class="actions" aria-label="節の学習状況">${Object.entries(SECTION_RESULTS).map(([key,label])=>
       sectionButton(label,'section-mark',book.id,section.id,`data-result="${key}"`)).join('')}</div>
-    <p><small>○ 理解できた · △ 理解が不十分 · × 要復習</small></p>
+    <p><small>○ 理解できた · △ 要確認 · × 要復習</small></p>
     <details><summary>学習時間・メモ（任意）</summary>
       ${focus?timeField:input('今回の学習時間（分）','focusMinutes','','number','min="0" max="1440" step="0.01" inputmode="decimal"')}
       ${text('メモ','sectionNote')}</details>

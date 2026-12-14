@@ -34,13 +34,13 @@ test('shared exam labels display year, verified session, abbreviation and status
     {id:'no-score',score:null,paper:{templateId:'math',round:8}},
   ];
   const labels=examLabels(s);
-  assert.equal(labels.get('chem:1').label,'共テ-化学-23年-本-未演習');
-  assert.equal(practiceLabel(s.practices[0],labels),'共テ-物理-25年-追-演習済');
-  assert.equal(labels.get('math:1').label,'共テ-数ⅠA-21年-本1-未演習');
-  assert.equal(labels.get('math:8').label,'共テ-数ⅠA-21年-本2-演習済');
-  assert.equal(labels.get('pack:1').label,'Vパック-化学-第1回-未演習');
-  assert.equal(labels.get('legacy:1').label,'共テ-英R-21年-本2-未演習');
-  assert.equal(labels.get('unknown:1').label,'共テ-地理-第1回-未演習');
+  assert.equal(labels.get('chem:1').label,'共テ-化学-23年-本-未');
+  assert.equal(practiceLabel(s.practices[0],labels),'共テ-物理-25年-追-済');
+  assert.equal(labels.get('math:1').label,'共テ-数ⅠA-21年-本1-未');
+  assert.equal(labels.get('math:8').label,'共テ-数ⅠA-21年-本2-済');
+  assert.equal(labels.get('pack:1').label,'パV-化学-1-未');
+  assert.equal(labels.get('legacy:1').label,'共テ-英R-21年-本2-未');
+  assert.equal(labels.get('unknown:1').label,'共テ-地理-第1回-未');
   assert.equal(planLabel({auto:{run:{templateId:'math',round:1}}},labels),labels.get('math:1').label);
   assert.deepEqual(findExamOptions(labels,'架空の正式名称 math 第2日程','recorded').map(r=>r.key),['math:8']);
   assert.deepEqual(findExamOptions(labels,'数ⅠA ２０２１年度','new').map(r=>r.key),['math:1']);
@@ -151,4 +151,30 @@ test('a weak section provides a reinforcement candidate without affecting scored
   assert.deepEqual(unitStats(s),[]);
   sectionRecord(s,target,{id:'understood',date,result:'○'});
   assert(!proposalsForDay(s,date).some(task=>task.auto.kind==='reinforce'));
+});
+
+test('Pack V catalogue spelling is normalized and only ambiguous rounds show the edition year',()=>{
+  const state=defaultState();
+  const t=(id,title,year,subject,type='予想問題集')=>({id,title,year,subject,type,publisher:'架空',runs:[{round:1}],
+    source:{status:'fictional'}});
+  const full='２０２７年度　共通テスト　実戦問題パックⅤ 化学';
+  const five=t('new-pack',full,2027,'化学');
+  const older=t('older-pack','2026 共通テスト 実戦問題パックＶ 化学',2026,'化学');
+  const different=t('other-series','2027 共通テスト 実戦問題パックＷ 化学',2027,'化学');
+  const near=t('different-subject','2027 共通テスト 実戦問題パックⅤ 化学',2027,'物理');
+  const geography={...t('geo-pack','2027 共通テスト 実戦問題パックV 地理',2027,'地理総合・地理探究'),runs:[{round:3}]};
+  state.practiceTemplates=[five,different,near,geography];
+  const labels=examLabels(state);
+  assert.equal(labels.get('new-pack:1').label,'パV-化学-1-未');
+  assert.equal(labels.get('geo-pack:3').label,'パV-地理-3-未');
+  assert(!labels.get('other-series:1').title.startsWith('パV'));
+  assert(!labels.get('different-subject:1').title.startsWith('パV'));
+  assert.equal(findExamOptions(labels,'パＶ-化学-1-未','new')[0].key,'new-pack:1');
+  assert(findExamOptions(labels,full,'new').some(row=>row.key==='new-pack:1'));
+  state.practiceTemplates.push(older);
+  const versions=examLabels(state);
+  assert.equal(versions.get('older-pack:1').label,'パV-化学-26年-1-未');
+  assert.equal(versions.get('new-pack:1').label,'パV-化学-27年-1-未');
+  assert.equal(practiceLabel({title:'保存時の正式名称',paper:{templateId:'new-pack',round:1},score:0},versions),'パV-化学-27年-1-済');
+  assert.equal(five.title,full);
 });

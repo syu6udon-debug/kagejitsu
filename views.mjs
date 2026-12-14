@@ -178,7 +178,7 @@ export function review(state) {
   const expired=plans.filter(p=>expiredPlan(p,date,started));
   const open=plans.filter(p=>!p.done && !expiredPlan(p,date,started));
   return pageHead('REVIEW','復習・計画','今日やることと、次の復習を決める。') +
-    `<div class="actions">${btn('自動計画を作成・見直す','study-preview','','primary')}${btn('学習時間・段階を設定','study-settings')}${btn('学習計画を追加','plan','','','plus')}${btn('復習問題を追加','review-edit','','','plus')}</div>
+    `<div class="actions">${btn('自動計画を作成・見直す','study-preview','','primary')}${btn('学習時間・段階を設定','study-settings')}${btn('学習戦略','study-strategy')}${btn('学習計画を追加','plan','','','plus')}${btn('復習問題を追加','review-edit','','','plus')}</div>
     <div class="split section"><div>
     ${panel('今日までの復習',due.length ? due.map(r=>reviewRow(state,r)).join('') : empty('期限を迎えた復習はありません。','review'))}
     <div class="section">${panel('今後の復習',upcoming.length ? upcoming.map(r=>reviewRow(state,r,false)).join('') : empty('今後の予定はありません。','calendar'))}</div>

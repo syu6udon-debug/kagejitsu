@@ -1,3 +1,4 @@
+import { validateStrategy } from './strategy.mjs';
 import { SECTION_RESULTS } from './section-progress.mjs';
 import { ACTIVITIES } from './timing.mjs';
 import { proposalsForDay, FOCUS } from './study-plan.mjs';
@@ -203,6 +204,7 @@ export function validateState(data) {
     int(s.budget, 0, 720) && object(s.targets) && Object.entries(s.targets).every(([k, v]) => /^(common|secondary):.+/.test(k) && num(v, 0, 100)) &&
     arr(s.subjects, row => object(row) && name(row.name) && num(row.max, 1) && int(row.minutes, 1, 600), 100) &&
     s.subjects.length && unique(s.subjects, row => row.name), '設定');
+  if (s.strategy!==undefined) validateStrategy(s.strategy);
   check(s.focusLimit===undefined || (object(s.focusLimit)&&date(s.focusLimit.date)&&int(s.focusLimit.minutes,0,720)), '今日の学習時間');
   check(s.focusAuto===undefined || typeof s.focusAuto==='boolean', '当日の自動計画設定');
   check(data.focusForecast===undefined || (object(data.focusForecast) && date(data.focusForecast.date) &&

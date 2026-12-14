@@ -1,3 +1,4 @@
+import { strategyForDate, PREDICTION_BOOK } from './strategy.mjs';
 import { today, timerElapsed, daysUntil } from './core.mjs';
 import { dayLimit, proposalsForDay, timeBudget, startedIds, adjustablePlan, expiredPlan, examDate, runKey } from './study-plan.mjs';
 
@@ -67,10 +68,18 @@ export function nextFocus(state, date=today()) {
   const order=p=>!p.auto || p.locked ? 0 : p.auto.kind==='review' ? 1 : 2;
   const reserved=new Set(state.settings.reservedRuns??[]);
   const exam=examDate(state);
+  const strategy=strategyForDate(state.settings,date);
   const eligible=p=>{
     if (!p.auto || p.locked) return true;
     if (exam && date>=exam) return false;
-    return !p.auto.run || !reserved.has(runKey(p.auto.run.templateId,p.auto.run.round)) ||
+    const run=p.auto.run;
+    if (run) {
+      const template=state.practiceTemplates.find(row=>row.id===run.templateId);
+      if (template?.type===PREDICTION_BOOK && strategy.held(run.templateId,run.round,template.subject)) return false;
+      if (run.attempt==='first' && strategy.suppresses(p.auto.subject)) return false;
+    }
+    if (p.auto.kind==='short' && p.minutes>10 && strategy.suppresses(p.auto.subject)) return false;
+    return !run || !reserved.has(runKey(run.templateId,run.round)) ||
       (exam && daysUntil(exam,date)<=7);
   };
   return candidates.filter(p=>eligible(p) && p.minutes<=available).sort((a,b)=>order(a)-order(b))[0] ?? null;

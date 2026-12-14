@@ -26,12 +26,12 @@ const scoreInput = (label, name, value, max, attrs = '') =>
   input(label,name,value,'number',`min="0" max="${max}" step="0.01" inputmode="decimal" ${attrs}`);
 const marks = (label, name, value, checked) =>
   `<label class="check"><input type="checkbox" name="${name}" value="${e(value)}"${checked?' checked':''}>${e(label)}</label>`;
-export function paperForm(template, paper, row, plan, entry) {
+export function paperForm(template, paper, row, plan, entry, practiceDate) {
   return form('paper', `<details><summary>正式名称・教材情報</summary>
     <p>${e(row?.title??officialTitle(template,paper.round))}</p>
     <p><small>${e([template.subject,template.publisher,template.year && '教材の登録年度 '+template.year,template.type,
       ...(entry?.notes??[])].filter(Boolean).join(' · '))}</small></p></details>${row?'<p><small>記録時の試験回の構成・配点で表示します。</small></p>':plan?'<p><small>この試験回の最新の登録内容で記録します。</small></p>':''}` +
-    grid(input('演習日','date',row?.date??today(),'date','required'),select('試行','attempt',Object.entries(ATTEMPT),row?.attempt??plan?.auto?.run?.attempt??'first')) +
+    grid(input('演習日','date',row?.date??practiceDate??today(),'date','required'),select('試行','attempt',Object.entries(ATTEMPT),row?.attempt??plan?.auto?.run?.attempt??'first')) +
     (paper.choiceGroups ?? []).map((group,i) => `<fieldset class="paper-fields"><legend>選択問題 ${i+1}（${group.count}問を選択）</legend>
       <div class="actions">${group.sections.map(number=>marks('大問 '+number,'choice',number,paper.selected.includes(number))).join('')}</div></fieldset>`).join('') +
     scoreInput('自己採点の総合得点（任意・優先）','manual',paper.manualScore,1000000) +

@@ -934,6 +934,83 @@ def verify_quick_record(page, temp):
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
 
 
+def verify_strategy(page, temp):
+    page.clock.set_fixed_time("2026-12-12T11:00:00Z")
+    page.goto(BASE)
+    page.wait_for_function("navigator.serviceWorker.controller !== null", polling=100)
+    page.evaluate("""async key=>{
+      const {defaultState}=await import('./core.mjs');
+      const s=defaultState();
+      s.settings.subjects=s.settings.subjects.filter(x=>['物理','化学'].includes(x.name));
+      const [t]=(await (await fetch('./templates/practice-templates.json')).json()).templates;
+      s.practiceTemplates=[{...t,id:'school',title:'架空の学校用予想問題集',subject:'化学'},
+        {...t,id:'past',title:'架空の化学過去問',subject:'化学',type:'共通テスト過去問'},t];
+      localStorage.setItem(key,JSON.stringify(s));
+    }""",KEY)
+    page.context.set_offline(True)
+    page.reload()
+    go(page,"review")
+    page.get_by_role("button",name="学習戦略",exact=True).click()
+    dialog=page.locator("dialog")
+    dialog.get_by_role("button",name="科目の優先指定を追加").click()
+    field(dialog,"subject","物理")
+    dialog.get_by_label("優先度").select_option("high")
+    field(dialog,"start","2026-12-12")
+    field(dialog,"end","2026-12-13")
+    submit(dialog)
+    expect(dialog).to_contain_text("物理 · 優先")
+    dialog.get_by_role("button",name="学校演習を追加").click()
+    field(dialog,"subject","化学")
+    field(dialog,"date","2026-12-13")
+    dialog.get_by_label("自動選定から外す予想問題集（任意）").select_option("school:1")
+    submit(dialog)
+    expect(dialog).to_contain_text("第1回 · 自動選定から除外")
+    assert dialog.evaluate("node=>node.scrollWidth<=node.clientWidth+1")
+    dialog.get_by_role("button",name="計画案を確認する").click()
+    expect(dialog).to_contain_text("2026-12-13の学校の予想問題演習に備える")
+    expect(dialog).to_contain_text("学校演習 · 化学 · 予想問題集")
+    submit(dialog,"この計画を反映")
+    expect(dialog).not_to_be_visible()
+    planned=state(page)["plans"]
+    assert all(row.get("auto",{}).get("run",{}) != {"templateId":"school","round":1,"attempt":"first"}
+               for row in planned if row["date"]<="2026-12-13")
+
+    page.clock.set_fixed_time("2026-12-13T11:00:00Z")
+    page.reload()
+    page.get_by_role("button",name="学習戦略",exact=True).click()
+    dialog.get_by_role("button",name="結果を記録",exact=True).click()
+    expect(dialog.get_by_role("heading")).to_contain_text("架空の学校用予想問題集")
+    expect(dialog.locator('[name="date"]')).to_have_value("2026-12-13")
+    field(dialog,"manual",10)
+    submit(dialog)
+    assert state(page)["practices"][-1]["score"]==10
+    assert state(page)["practices"][-1]["paper"]["templateId"]=="school"
+    go(page,"analytics")
+    expect(page.locator("#main .row").filter(has_text="化学").get_by_text("10 / 20",exact=False)).to_be_visible()
+
+    go(page,"review")
+    page.get_by_role("button",name="学習戦略",exact=True).click()
+    with page.expect_download() as event:
+        dialog.get_by_role("button",name="戦略を書き出す").click()
+    exported=temp/"fictional-strategy.json"
+    event.value.save_as(exported)
+    strategy=json.loads(exported.read_text())
+    assert set(strategy)=={"kind","version","priorities","school"}
+    before=state(page)
+    strategy["priorities"][0]["level"]="highest"
+    exported.write_text(json.dumps(strategy))
+    dialog.get_by_role("button",name="戦略を読み込む").click()
+    dialog.get_by_label("戦略JSONファイル").set_input_files(exported)
+    page.once("dialog",lambda prompt:prompt.accept())
+    submit(dialog,"確認して読み込む")
+    expect(dialog).to_contain_text("物理 · 最優先")
+    after=state(page)
+    assert after.pop("settings")["strategy"]==strategy
+    before.pop("settings")
+    assert after==before
+    assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+
+
 def main():
     with sync_playwright() as playwright, tempfile.TemporaryDirectory() as temp:
         browser = playwright.chromium.launch(
@@ -985,6 +1062,11 @@ def main():
         quick.on("pageerror",lambda error: errors.append(str(error)))
         verify_quick_record(quick,Path(temp))
         print("PASS quick record: filtered exam labels, offline section and problem marks, undo, linked time, reimport and backup")
+        strategy=browser.new_context(**playwright.devices["iPhone SE"]).new_page()
+        strategy.set_default_timeout(7000)
+        strategy.on("pageerror",lambda error: errors.append(str(error)))
+        verify_strategy(strategy,Path(temp))
+        print("PASS strategy: offline priorities, school preparation and scoring, separate JSON import/export")
         assert not errors, errors
 
 

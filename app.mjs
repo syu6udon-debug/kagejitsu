@@ -1,3 +1,5 @@
+import { emptyStrategy, PREDICTION_BOOK, schoolMaterial, validateStrategy } from './strategy.mjs';
+import { strategyView, priorityForm, schoolForm } from './strategy-ui.mjs';
 import { outlineBody, sectionRecordBody } from './section-ui.mjs';
 import { locateSection, includesProblem, problemReview, sectionRecord, undoSectionRecord, SECTION_RESULTS } from './section-progress.mjs';
 import { examKey, examLabels, planLabel } from './exam-labels.mjs';
@@ -222,23 +224,23 @@ function batchModal(kind) {
     <label>JSONファイル<input name="file" type="file" accept=".json,application/json" required></label>`,
     {id:kind,submit:'読み込む'}));
 }
-function openPaper(template, paper, row, plan) {
+function openPaper(template, paper, row, plan, practiceDate) {
   paperDraft = {
     template, paper, plan,
     expanded: paper.confirmed || paper.missed.length > 0 || paper.scores.some(score => score !== null),
     scores: paper.scores.slice(), missed: new Set(paper.missed), confirmed: paper.confirmed,
   };
   const entry=examLabels(state).get(examKey(paper.templateId,paper.round));
-  modal(row?'演習記録を編集':entry?.label??paperTitle(template,paper.round),paperForm(template,paper,row,plan,entry));
+  modal(row?'演習記録を編集':entry?.label??paperTitle(template,paper.round),paperForm(template,paper,row,plan,entry,practiceDate));
   renderPaperDetails(dialog.querySelector('[data-form="paper"]'));
 }
-function openTemplate(key, plan) {
+function openTemplate(key, plan, practiceDate) {
   const [templateId,round] = key.split(':');
   const template = find('practiceTemplates',templateId);
   const run = template?.runs.find(r=>r.round===Number(round));
   if (!run) throw Error('教材・試験回が見つかりません。テンプレートを確認してください。');
   openPaper({...template,source:run.source??template.source},{...paperSnapshot(template,run),selected:[],scores:run.sections.map(()=>null),
-    missed:[],confirmed:false,manualScore:null},undefined,plan);
+    missed:[],confirmed:false,manualScore:null},undefined,plan,practiceDate);
 }
 function renderPaperDetails(target) {
   const draft = paperDraft;
@@ -331,6 +333,26 @@ function showSectionProblems(bookId,sectionId,offset) {
     const field=dialog.querySelector(`[name="${name}"]`);
     if (field && value) { field.value=value; field.closest('details').open=true; }
   }
+}
+
+function deleteStrategyEntry(group,key) {
+  if (!window.confirm('この学習戦略の設定を削除しますか？')) return;
+  change(next=>{
+    const strategy=next.settings.strategy??emptyStrategy();
+    strategy[group]=strategy[group].filter(row=>row.id!==key);
+    next.settings.strategy=strategy;
+  });
+  actions['study-strategy']();
+}
+
+function saveStrategyEntry(group,row) {
+  change(next=>{
+    const strategy=next.settings.strategy??emptyStrategy();
+    upsert(strategy[group],row);
+    next.settings.strategy=strategy;
+  });
+  actions['study-strategy']();
+  toast('学習戦略を保存しました。');
 }
 
 const actions = {
@@ -464,6 +486,25 @@ const actions = {
     const formElement=dialog.querySelector('[data-form="paper-open"]');
     modal('テンプレートから記録',paperPicker(state,key,formElement.elements['paper-query'].value,formElement.elements['paper-status'].value));
     toast(removed?'直前用の確保を解除しました。':'本番直前用に確保しました。');
+  },
+  'study-strategy':()=>modal('学習戦略',strategyView(state)),
+  'priority-edit':key=>modal('科目の優先指定',priorityForm(state,state.settings.strategy?.priorities.find(row=>row.id===key))),
+  'school-edit':key=>modal('学校の演習予定',schoolForm(state,state.settings.strategy?.school.find(row=>row.id===key))),
+  'priority-delete':key=>deleteStrategyEntry('priorities',key),
+  'school-delete':key=>deleteStrategyEntry('school',key),
+  'strategy-export':()=>download(`kagejitsu-strategy-${today()}.json`,JSON.stringify(state.settings.strategy??emptyStrategy(),null,2),'application/json'),
+  'strategy-import':()=>modal('学習戦略を読み込む',form('strategy-import',
+    '<p>現在の科目優先指定と学校演習の日程を置き換えます。演習や復習の記録は保持されます。</p>'+
+    '<label>戦略JSONファイル<input name="file" type="file" accept=".json,application/json" required></label>',{submit:'確認して読み込む'})),
+  'school-record':key=>{
+    const event=state.settings.strategy?.school.find(row=>row.id===key);
+    if (!event || event.date>today()) return;
+    const template=schoolMaterial(state,event);
+    if (template && event.round!==undefined) return openTemplate(runKey(template.id,event.round),undefined,event.date);
+    const mode=template?.mode??(event.category==='大学別過去問'?'secondary':
+      ['共通テスト過去問','共通テスト追試験',PREDICTION_BOOK].includes(event.category)?'common':state.settings.mode);
+    modal('学校演習の結果を記録',practiceForm(state,{date:event.date,subject:event.subject,type:event.category,
+      title:template?.title??'学校演習（'+event.category+'）',mode}));
   },
   'study-settings':()=>modal('学習時間と段階の設定',scheduleForm(state)),
   'study-preview':()=>modal('今日から7日後までの学習計画',studyPreview(state)),
@@ -656,6 +697,31 @@ const submissions = {
       actions['paper-pick']();
       toast(`${values.length} 件の教材を読み込みました。`);
     } else finish(`${values.length} 件の目次を読み込みました。`);
+  },
+  'priority-edit':(data,key)=>{
+    const row={id:key||id(),...strings(data,'subject level start end')};
+    if (!row.start) delete row.start;
+    if (!row.end) delete row.end;
+    saveStrategyEntry('priorities',row);
+  },
+  'school-edit':(data,key)=>{
+    const row={id:key||id(),...strings(data,'subject category date')};
+    const [templateId,round]=(data.get('material')??'').split(':');
+    if (templateId) {
+      row.templateId=templateId;
+      if (round!=='all') row.round=Number(round);
+      if (row.category!==PREDICTION_BOOK) throw Error('予想問題集の予定でのみ、事前の自動選定を制限できます。');
+      const template=find('practiceTemplates',templateId);
+      if (template && !schoolMaterial(state,row)) throw Error('同じ科目の予想問題集・試験回を選んでください。');
+    }
+    saveStrategyEntry('school',row);
+  },
+  'strategy-import':async(data,_,formElement)=>{
+    const strategy=validateStrategy(await readJSON(data,formElement));
+    if (!window.confirm(`優先指定 ${strategy.priorities.length} 件と学校演習 ${strategy.school.length} 件で現在の戦略を置き換えますか？`)) return;
+    change(next=>{ next.settings.strategy=strategy; });
+    actions['study-strategy']();
+    toast('学習戦略を読み込みました。');
   },
   'study-settings':data=>{
     change(next=>{
@@ -913,6 +979,11 @@ document.addEventListener('change',event=>{
     return;
   }
   const target=field.form;
+  if (target?.dataset.form==='school-edit' && field.name==='category') {
+    const material=target.elements.material;
+    material.disabled=field.value!==PREDICTION_BOOK;
+    if (material.disabled) material.value='';
+  }
   if (target?.dataset.form==='paper-open' && field.name==='paper-status') updatePaperOptions(target);
   if (target?.dataset.form==='paper' && field.name==='choice') {
     paperDraft.confirmed = false;

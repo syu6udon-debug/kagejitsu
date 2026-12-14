@@ -3,6 +3,7 @@ import { referenceSuggestions } from './paper.mjs';
 import { subjectEvidence, priority, currentReviews } from './adaptive.mjs';
 import { durationModel } from './timing.mjs';
 import { bookTarget, shortMaterials } from './study-material.mjs';
+import { sectionDateProgress, sectionKey } from './section-progress.mjs';
 
 export const WEEKDAYS = ['月','火','水','木','金','土','日'];
 export const FOCUS = {
@@ -109,6 +110,9 @@ function buildPlan(state, start, count, kept, revising=false) {
   const reviewed = new Map();
   const activePlans=kept.filter(p=>!expiredPlan(p,start,started));
   const materials=shortMaterials(state,activePlans);
+  const sectionCandidates=sectionDateProgress(state,start);
+  const queuedSections=new Set(activePlans.filter(p=>!p.done && p.auto?.bookId && p.auto.sectionId)
+    .map(p=>sectionKey(p.auto.bookId,p.auto.sectionId)));
   for (const p of activePlans) {
     if (p.auto?.run) {
       if (p.done) rememberRun(p.auto.run,p.date);
@@ -180,9 +184,25 @@ function buildPlan(state, start, count, kept, revising=false) {
       const target=material ? bookTarget(state,material) : '使う教材・試験回は未指定';
       if (!add(title,reason+'。 '+target,minutes,auto)) return false;
       materials.reserve(material);
+      if (material?.sectionId) queuedSections.add(sectionKey(material.bookId,material.sectionId));
       return true;
     };
     const weak = ranked.find(item=>item.unit && !reinforced.has(unitKey(item)));
+    function sectionReview() {
+      if (remaining<10) return false;
+      const known=sectionCandidates.find(({book,section})=>!queuedSections.has(sectionKey(book.id,section.id)));
+      if (!known) return false;
+      const {book,section,last}=known;
+      const auto={kind:'reinforce',subject:book.subject,bookId:book.id,sectionId:section.id,
+        ...(section.unit && {unit:section.unit})};
+      const minutes=timing.estimate(book.subject,'reinforce',focus==='repair'?30:20);
+      if (!add(`${book.subject}｜${section.title}を再確認`,
+        `目次の学習記録 ${last.result}（${last.date}）。 ${bookTarget(state,auto)}`,Math.min(minutes,remaining),auto)) return false;
+      queuedSections.add(sectionKey(book.id,section.id));
+      materials.reserve(auto);
+      countSubject(book.subject);
+      return true;
+    }
     const reinforce = item=>{
       if (!item || remaining<10) return false;
       const unit = item.unit;
@@ -195,12 +215,15 @@ function buildPlan(state, start, count, kept, revising=false) {
       const minutes=timing.estimate(item.subject,'reinforce',focus==='repair'?30:20);
       if (!add(`${item.subject}｜${unit}の補強`.slice(0,200),`${reason}。 ${material}`,Math.min(minutes,remaining),
         {kind:'reinforce',subject:item.subject,unit,...(ref && {bookId:ref.book.id,...(ref.section && {sectionId:ref.section.id})})})) return false;
+      if (ref?.section) queuedSections.add(sectionKey(ref.book.id,ref.section.id));
       reinforced.add(unitKey(item));
       countSubject(item.subject);
       return true;
     };
 
-    if (focus==='repair' && remaining>=35 && !near) reinforce(weak);
+    if (focus==='repair' && remaining>=35 && !near) {
+      if (!reinforce(weak)) sectionReview();
+    }
     const fullToday=todayPlans.filter(p=>p.auto?.run);
     const otherPapers=state.practices.filter(r=>r.mode===mode && r.paper && r.date===date &&
       !fullToday.some(p=>p.id===r.planId || (r.paper.templateId===p.auto.run.templateId && r.paper.round===p.auto.run.round)));
@@ -233,7 +256,8 @@ function buildPlan(state, start, count, kept, revising=false) {
     }
     let fullCount=fullToday.length+new Set(otherPapers.map(r=>runKey(r.paper.templateId,r.paper.round))).size;
     if (fullCount<limit && addFull()) fullCount++;
-    if (!fullCount) {
+    const addedSectionReview=!fullCount && !day.rows.some(row=>row.auto.kind==='reinforce') && sectionReview();
+    if (!fullCount && !addedSectionReview) {
       const minutes=Math.min(remaining,focus==='taper'||days===1?20:30);
       if (ranked.length && minutes>=5) {
         let item=ranked[0], material=null;
@@ -247,7 +271,7 @@ function buildPlan(state, start, count, kept, revising=false) {
           countSubject(item.subject);
       }
     }
-    if (!day.rows.some(row=>row.auto.kind==='reinforce')) reinforce(weak);
+    if (!day.rows.some(row=>row.auto.kind==='reinforce') && !reinforce(weak)) sectionReview();
     while (fullCount<limit && addFull()) fullCount++;
     const maintenance = ranked.find(item=>item.maintain && !maintained.has(item.subject) &&
       !usedSubjects.has(item.subject) && !day.rows.some(row=>row.auto.subject===item.subject) &&

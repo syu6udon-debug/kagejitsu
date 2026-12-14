@@ -17,7 +17,7 @@ function planningBasis(state) {
   const started=startedIds(state);
   const protectedPlans=state.plans.filter(p=>!adjustablePlan(p,started));
   const snapshot=JSON.stringify([settings,state.universities,state.practiceTemplates,state.books,
-    state.practices,state.reviews,state.sessions,state.timer,protectedPlans]);
+    state.practices,state.reviews,state.sectionProgress??[],state.sessions,state.timer,protectedPlans]);
   let first=0x811c9dc5, second=0x12345678;
   for (let i=0;i<snapshot.length;i++) {
     const code=snapshot.charCodeAt(i);

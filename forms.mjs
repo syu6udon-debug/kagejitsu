@@ -1,3 +1,4 @@
+import { problemReview } from './section-progress.mjs';
 import { ACTIVITIES } from './timing.mjs';
 import { escape as e, today, daysUntil, TYPES, CAUSES, ABILITY, STAGES } from './core.mjs';
 import { aidField, input, text, select, check, grid, form, btn, MODE, ATTEMPT, dec, summaryDate, empty } from './ui.mjs';
@@ -47,16 +48,20 @@ export function bookForm(state,r={}) {
     select('関連教材','linked',[['','関連なし'],...state.books.filter(b=>b.id!==r.id).map(b=>[b.id,b.title])],r.linked??''),{id:r.id});
 }
 export function bookProgress(state,b,weakOnly=false) {
-  const rows = new Map(state.reviews.filter(r=>r.bookId===b.id).map(r=>[r.number,r]));
+  const rows = new Map(b.numbers.map(n=>[n,problemReview(state,b,n)]));
   const numbers = weakOnly ? b.numbers.filter(n=>['×','△'].includes(rows.get(n)?.history.at(-1)?.result)) : b.numbers;
   return `<div class="actions">${btn('すべて','book-progress',b.id)}${btn('×・△のみ','book-weak',b.id)}${btn('問題を追加','book',b.id,'','plus')}</div><div class="section">`+
     (numbers.length ? numbers.map(n=>{
       const r=rows.get(n);
-      return `<div class="row"><div><h3>${e(n)} · ${e(r?.history.at(-1)?.result??'未演習')}</h3>
-        <small>${r?.due ? '次回 '+summaryDate(r.due) : ''}</small></div><div class="actions">
-        ${['×','△','○'].map(v=>`<button class="btn" data-action="book-mark" data-id="${e(b.id)}" data-number="${e(n)}" data-result="${v}" data-weak="${weakOnly}" aria-label="${e(n)}を${v}で記録">${v}</button>`).join('')}
-        ${r ? btn('履歴','review-edit',r.id,'ghost') : ''}</div></div>`;
+      return problemProgressRow(b,n,r,{weakOnly});
     }).join('') : empty(weakOnly?'×・△の問題はありません。':'「問題を追加」から問題番号を登録してください。','library'))+'</div>';
+}
+export function problemProgressRow(book,number,row,{weakOnly=false,section='',offset=0}={}) {
+  return `<div class="row"><div><h3>${e(number)} · ${e(row?.history.at(-1)?.result??'未演習')}</h3>
+    <small>${row?.due ? '次回 '+summaryDate(row.due) : ''}</small></div><div class="actions">
+    ${['×','△','○'].map(result=>`<button type="button" class="btn" data-action="book-mark" data-id="${e(book.id)}" data-number="${e(number)}"
+      data-section="${e(section)}" data-offset="${offset}" data-result="${result}" data-weak="${weakOnly}" aria-label="${e(number)}を${result}で記録">${result}</button>`).join('')}
+    ${row ? btn('履歴','review-edit',row.id,'ghost') : ''}</div></div>`;
 }
 export function reviewForm(state,r={}) {
   return form('review-edit',input('教材・試験名','title',r.title,'text',required)+

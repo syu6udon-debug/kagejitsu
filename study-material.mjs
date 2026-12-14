@@ -1,20 +1,12 @@
+import { bookSections, includesProblem, sectionHistory, sectionKey } from './section-progress.mjs';
 const normalize = name => name?.normalize('NFKC').trim().toLowerCase();
 const rangeText = ({from,to}) => from===to ? String(from) : from+'–'+to;
 const targetKey = (bookId, sectionId, problem) => JSON.stringify([bookId,sectionId??null,problem??null]);
 
-function sectionsOf(book) {
-  return book.outline?.chapters.flatMap(chapter=>chapter.sections.map(section=>({chapter,section}))) ?? [];
-}
-
-function includesProblem(entries, problem) {
-  return entries?.some(entry=>typeof entry==='string' ? entry===problem :
-    /^\d+$/.test(problem) && Number(problem)>=entry.from && Number(problem)<=entry.to);
-}
-
 export function bookTarget(state, auto) {
   const book=state.books.find(b=>b.id===auto?.bookId);
   if (!book) return '';
-  const choices=sectionsOf(book);
+  const choices=bookSections(book);
   const exact=auto.unit ? choices.filter(({section})=>section.unit===auto.unit || section.title===auto.unit) : [];
   const found=choices.find(({section})=>section.id===auto.sectionId) ??
     (!auto.sectionId && !auto.problem && exact.length===1 ? exact[0] : undefined);
@@ -32,19 +24,19 @@ export function bookTarget(state, auto) {
 // A completed section-only task records coverage of that section, without marking its individual problems.
 export function shortMaterials(state, plans) {
   const used=new Set();
-  const studied=new Set(state.reviews.filter(r=>r.bookId && r.history.length).map(r=>targetKey(r.bookId,null,r.number)));
+  const studied=new Set(state.reviews.filter(r=>r.bookId && r.history.length).map(r=>targetKey(r.bookId,r.sectionId,r.number)));
+  const history=sectionHistory(state);
   const index=new Map();
   for (const p of plans) {
     const auto=p.auto;
     if (auto?.bookId && (auto.kind==='short' || (auto.kind==='reinforce' && p.done))) {
       used.add(targetKey(auto.bookId,auto.sectionId,auto.problem));
-
     }
   }
   for (const book of state.books) {
     if (!index.has(book.subject)) index.set(book.subject,[]);
     const entries=index.get(book.subject);
-    for (const item of sectionsOf(book)) entries.push({...item,book});
+    for (const item of bookSections(book)) entries.push({...item,book});
     if (book.numbers?.length || book.unit || book.pages) entries.push({book});
   }
   function pick(item, reference) {
@@ -61,7 +53,13 @@ export function shortMaterials(state, plans) {
         ...(section && {sectionId:section.id}),
         ...(section?.unit || book.unit ? {unit:section?.unit || book.unit} : {})};
       const registered=section ? section.problems : book.numbers;
-      const unused=number=>!used.has(targetKey(book.id,section?.id,number)) && !studied.has(targetKey(book.id,null,number));
+      const unused=number=>{
+        const key=targetKey(book.id,section?.id,number);
+        if (used.has(key) || studied.has(key)) return false;
+        if (!section || !studied.has(targetKey(book.id,null,number))) return true;
+        const owners=bookSections(book).filter(({section:owner})=>includesProblem(owner.problems,number));
+        return owners.length!==1;
+      };
       for (const entry of registered??[]) {
         if (typeof entry==='string') {
           if (unused(entry)) return {...auto,problem:entry};
@@ -69,13 +67,13 @@ export function shortMaterials(state, plans) {
           for (let n=entry.from;n<=entry.to;n++) if (unused(String(n))) return {...auto,problem:String(n)};
         }
       }
-      if (!registered?.length && !used.has(targetKey(book.id,section?.id))) return auto;
+      if (!registered?.length && !used.has(targetKey(book.id,section?.id)) &&
+          (!section || !history.has(sectionKey(book.id,section.id)))) return auto;
     }
     return null;
   }
   return {pick,reserve(auto) {
     if (!auto?.bookId) return;
     used.add(targetKey(auto.bookId,auto.sectionId,auto.problem));
-
   }};
 }

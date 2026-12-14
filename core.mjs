@@ -1,3 +1,4 @@
+import { SECTION_RESULTS } from './section-progress.mjs';
 import { ACTIVITIES } from './timing.mjs';
 import { proposalsForDay, FOCUS } from './study-plan.mjs';
 import { migratePaper, validatePaper, paperResult, validTemplates, validOutline } from './paper.mjs';
@@ -89,15 +90,14 @@ export function unitStats(state, rows = state.practices) {
   const reviews = new Map();
   for (const review of state.reviews) {
     if (review.bookId && review.history.length) {
-      const key = JSON.stringify([review.bookId, review.number]);
+      const key = JSON.stringify([review.bookId,review.sectionId??'',review.number]);
       if (!reviews.has(key)) reviews.set(key, review);
     }
   }
-  for (const book of state.books) {
-    for (const number of book.numbers) {
-      const row = reviews.get(JSON.stringify([book.id, number]));
-      if (row) add(book.subject, row.unit || book.unit, Number(row.history.at(-1).result === '○'), 1, '教材');
-    }
+  const subjects=new Map(state.books.map(book=>[book.id,book]));
+  for (const row of reviews.values()) {
+    const book=subjects.get(row.bookId);
+    if (book) add(book.subject,row.unit||book.unit,Number(row.history.at(-1).result==='○'),1,'教材');
   }
   return [...units.values()].sort((a, b) => a.score / a.max - b.score / b.max);
 }
@@ -146,6 +146,8 @@ const unique = (rows, key) => new Set(rows.map(key)).size === rows.length;
 const score = row => object(row) && num(row.max, 0.01) && num(row.score, 0, row.max);
 const weights = rows => arr(rows, w => object(w) && name(w.subject) && num(w.rawMax, 0.01) && num(w.points, 0.01), 100) && unique(rows, w => w.subject);
 const rows = (value, check) => arr(value, row => object(row) && name(row.id) && check(row)) && unique(value, row => row.id);
+const sectionId = x => typeof x==='string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(x);
+const sectionPages = value => object(value) && int(value.from,1,99999) && int(value.to,value.from,99999);
 const timestamp = x => num(x, 0, 8640000000000000);
 const question = q => object(q) && name(q.number) && str(q.unit, 200) && num(q.max, 0.01) &&
   ['single', 'multiple', 'numeric'].includes(q.type) && typeof q.ordered === 'boolean' &&
@@ -220,12 +222,20 @@ export function validateState(data) {
   check(rows(data.books, r => (r.preferred===undefined || typeof r.preferred==='boolean') && name(r.title) && name(r.subject) && str(r.edition) && str(r.unit, 200) && str(r.pages) &&
     str(r.linked, 200) && (r.outline === undefined || validOutline(r.outline)) && arr(r.numbers, x => str(x, 80) && Boolean(x), 5000) && unique(r.numbers, x => x)), '教材');
   check(unique(data.books.filter(r => r.outline), r => r.outline.id), '参考書ID');
+  const bookIds=new Set(data.books.map(book=>book.id));
+  check(data.sectionProgress===undefined || (rows(data.sectionProgress, r=>bookIds.has(r.bookId) &&
+    sectionId(r.sectionId) && date(r.date) && typeof r.result==='string' && Object.hasOwn(SECTION_RESULTS,r.result) &&
+    [r.bookTitle,r.subject,r.chapterTitle,r.sectionTitle].every(name) && str(r.unit,200) &&
+    (r.pages===undefined || sectionPages(r.pages)) && (r.note===undefined || str(r.note)) &&
+    (r.planId===undefined || name(r.planId))) &&
+    unique(data.sectionProgress.filter(r=>r.planId),r=>r.planId)), '参考書の節の学習記録');
   check(rows(data.reviews, r => name(r.title) && name(r.subject) && str(r.unit, 200) && name(r.number) &&
-    str(r.bookId, 200) && str(r.practiceId, 200) && (r.paperKey === undefined || (str(r.paperKey, 10) && /^\d+:\d+$/.test(r.paperKey))) && mode(r.mode) && typeof r.carry === 'boolean' &&
+    str(r.bookId, 200) && (r.sectionId===undefined || (r.bookId && sectionId(r.sectionId))) && str(r.practiceId, 200) && (r.paperKey === undefined || (str(r.paperKey, 10) && /^\d+:\d+$/.test(r.paperKey))) && mode(r.mode) && typeof r.carry === 'boolean' &&
     int(r.step, 0, 4) && (r.due === '' || date(r.due)) && arr(r.history, h => object(h) && date(h.date) && ['×', '△', '○'].includes(h.result) && (h.planId===undefined || name(h.planId)))), '復習');
+  check(unique(data.reviews.filter(r=>r.sectionId),r=>JSON.stringify([r.bookId,r.sectionId,r.number])), '節の問題番号');
   const practiceIds = new Set(data.practices.map(row => row.id));
   const bookNumbers = new Map(data.books.map(book => [book.id, new Set(book.numbers)]));
-  check(data.reviews.every(r => (!r.bookId || bookNumbers.get(r.bookId)?.has(r.number)) &&
+  check(data.reviews.every(r => (!r.bookId || (r.sectionId ? bookIds.has(r.bookId) : bookNumbers.get(r.bookId)?.has(r.number))) &&
     (!r.practiceId || practiceIds.has(r.practiceId))), '復習の参照');
   check(rows(data.plans, r => date(r.date) && name(r.title) && int(r.minutes, 0, 720) && str(r.reason) && typeof r.done === 'boolean' &&
     (r.startedAt===undefined || timestamp(r.startedAt)) && (r.deferredOn===undefined || date(r.deferredOn)) &&

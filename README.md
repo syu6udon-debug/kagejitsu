@@ -2,6 +2,14 @@
 
 *Unleash Your Hidden Potential.* — 2027年度大学入試に向けた、個人用の演習・弱点・復習管理PWA。
 
+## v1.5.2 Quick Record
+
+**演習 → テンプレートから記録**では短い名前で回を探せます。検索には正式名称も使えます。「演習状況」で未演習と演習済を切り替え、採点画面の「正式名称・教材情報」で登録内容を確認できます。
+
+**教材 → 目次 → 節**を開き、「学習済」「○」「△」「×」を押すと保存されます。選択を間違えた場合は「直前の記録を取り消す」を押します。問題番号が登録されていれば、「問題ごとの記録」から個別に記録できます。NEXT ACTIONから開いた節も同じ操作で記録できます。
+
+[操作ガイド](FOCUS-GUIDE.md) · [v1.5.2の検証結果](RELEASE-REVIEW.md#version-152-quick-record)
+
 ## v1.5.1 Stabilization
 
 - 起動時の自動計画を有効にしていると、JSTで日付が変わった後に、その日の自動予定を最新の記録で確認します。過去の未着手予定は「復習・計画」の「過去の未実施予定」で確認できます。
@@ -107,7 +115,7 @@ python3 -m http.server 8765 --bind 127.0.0.1
 node --test tests/*.test.mjs
 # HTTPサーバー起動後
 CHROMIUM_BIN=/usr/bin/chromium python3 tests/browser.py
-# 大量データ・容量超過・v1.5.0からの更新を確認
+# 大量データ・容量超過・v1.5.1からの更新を確認
 CHROMIUM_BIN=/usr/bin/chromium python3 -B tests/release.py
 # Git履歴のあるチェックアウトで、他の旧版からの更新のみを確認
 python3 -B tests/release.py --previous a941e8b --upgrade-only

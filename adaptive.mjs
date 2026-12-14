@@ -52,7 +52,7 @@ export function currentReviews(state,date,mode,practices) {
     const mark=row.history.findLast(h=>!h.date || h.date<=date);
     if (!mark && row.history.length) continue;
     const key=r && identity(r) ? JSON.stringify([identity(r),row.number||row.paperKey]) :
-      row.bookId ? JSON.stringify(['book',row.bookId,row.number]) : row.id;
+      row.bookId ? JSON.stringify(['book',row.bookId,row.sectionId??'',row.number]) : row.id;
     const previous=current.get(key);
     if (previous && (previous.mark?.date??'')>(mark?.date??'')) continue;
     current.set(key,{row,mark,r});

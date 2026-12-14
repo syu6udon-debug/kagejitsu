@@ -38,7 +38,8 @@ function validChoices(groups, sections) {
   }, 2, 50) && integer(g.count, 1, g.sections.length - 1), 1, 25);
 }
 const source = s => fields(s, 'description status') && label(s.description, 500) && ['verified', 'unverified', 'fictional'].includes(s.status);
-const run = r => fields(r, 'round additive sections choiceGroups source') && integer(r.round, 1, 999) &&
+const run = r => fields(r, 'round additive sections choiceGroups source examYear examDay') && integer(r.round, 1, 999) &&
+  optional(r.examYear, n=>integer(n,1900,2200)) && optional(r.examDay,n=>integer(n,1,2)) &&
   optional(r.additive, x => typeof x === 'boolean') && sections(r.sections) && validChoices(r.choiceGroups, r.sections) && optional(r.source,source);
 const template = t => fields(t, 'id title publisher year subject type mode source runs curriculum') && code(t.id) && label(t.title, 150) &&
   optional(t.curriculum, value=>['new','old','unknown'].includes(value)) && label(t.publisher) && integer(t.year, 1900, 2200) && label(t.subject) && TYPES.includes(t.type) &&

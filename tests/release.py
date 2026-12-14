@@ -15,7 +15,7 @@ from time import perf_counter
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser import close, field, go, state, submit
+from browser import close, field, go, plan_label, state, submit
 
 ROOT = Path(__file__).resolve().parents[1]
 STATIC = (
@@ -157,7 +157,7 @@ def wait_worker(page):
 
 def verify_update(page, site, previous, url):
     old_files = subprocess.check_output(["git","ls-tree","--name-only",previous],cwd=ROOT).decode().splitlines()
-    modules = ("focus.mjs","focus-ui.mjs","adaptive.mjs","timing.mjs","study-material.mjs")
+    modules = ("focus.mjs","focus-ui.mjs","adaptive.mjs","timing.mjs","study-material.mjs","exam-labels.mjs","section-progress.mjs","section-ui.mjs")
     sources = subprocess.check_output(["git","archive",previous,
                                       *(name for name in (*STATIC,*modules) if name in old_files)],cwd=ROOT)
     with tarfile.open(fileobj=io.BytesIO(sources)) as archive:
@@ -209,7 +209,7 @@ def verify_update(page, site, previous, url):
     assert "release-unrelated" in caches
     old_shell = {key for key in old_caches if key.startswith("kagejitsu-shell:")}
     assert len(old_shell)==1 and old_caches - caches == old_shell
-    assert caches - old_caches == {"kagejitsu-shell:v1.5.1"}
+    assert caches - old_caches == {"kagejitsu-shell:v1.5.2"}
     assert len(caches - old_caches) == 1
     page.get_by_role("button", name="編集", exact=True).click()
     expect(dialog.locator('[name="missed"][value="0:0"]')).to_be_checked()
@@ -232,7 +232,7 @@ def verify_update(page, site, previous, url):
         page.clock.set_fixed_time("2026-12-12T12:00:00Z")
         page.reload()
         expect(page.locator("#next-action")).not_to_contain_text("本日の計画完了")
-    print(f"PASS service-worker update: {previous} to v1.5.1, byte-identical storage until write, old v3 records preserved")
+    print(f"PASS service-worker update: {previous} to v1.5.2, byte-identical storage until write, old v3 records preserved")
 
 
 
@@ -261,7 +261,7 @@ def verify_template_update(page, temp):
     for key in ["practices","reviews","plans"]:
         assert after[key]==before[key]
     go(page,"review")
-    row=page.locator(".row").filter(has=page.get_by_role("heading",name=scheduled["title"],exact=True))
+    row=page.locator(".row").filter(has=page.get_by_role("heading",name=plan_label(page,scheduled),exact=True))
     row.get_by_role("button",name="この回を記録").click()
     expect(dialog.get_by_text("最新の登録内容",exact=False)).to_be_visible()
     close(dialog)
@@ -330,6 +330,12 @@ def verify_large(page, browser, device, url, temp):
     books=state(page)["books"]
     assert len(books) == 17
     assert sum(len(chapter["sections"]) for book in books for chapter in book["outline"]["chapters"]) == 624
+    page.locator("#books .row").filter(has=page.get_by_role("heading",name="架空の参考書 17",exact=True)).get_by_role("button",name="目次").click()
+    expect(dialog).to_contain_text("記録した節 0 / 32")
+    dialog.get_by_role("button",name="架空の第32節",exact=True).click()
+    dialog.get_by_role("button",name="学習済",exact=True).click()
+    assert state(page)["sectionProgress"][0]["sectionId"]=="c1-s32"
+    close(dialog)
     elapsed("Restore 94 attempts and 451 review candidates", lambda: populate_history(page,temp / "history.json"))
     stored = backup_bytes(page)
     utf8_bytes = len(stored.encode("utf-8"))
@@ -342,7 +348,9 @@ def verify_large(page, browser, device, url, temp):
         dialog.get_by_label("教材・試験回を検索").fill("過去問 ０７５")
         expect(dialog.get_by_label("教材・試験回",exact=True).locator("option")).to_have_count(1)
         submit(dialog, "入力へ")
-        expect(dialog.get_by_role("heading", name="架空の過去問 075 第1回")).to_be_visible()
+        expect(dialog.get_by_role("heading")).to_contain_text("演習済")
+        dialog.get_by_text("正式名称・教材情報",exact=True).click()
+        expect(dialog.get_by_text("架空の過去問 075 第1回",exact=True)).to_be_visible()
 
     elapsed("Find a round and open spoiler-free input", open_last_run)
     elapsed("Reveal 5 major-only fields", lambda: dialog.get_by_role("button",name="丸つけ後の詳細を表示").click())
@@ -440,7 +448,7 @@ def verify_large(page, browser, device, url, temp):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--previous", default="27426fb", help="v1.5.0 Git revision for the service-worker check")
+    parser.add_argument("--previous", default="75d9957", help="v1.5.1 Git revision for the service-worker check")
     parser.add_argument("--upgrade-only",action="store_true",help="Only check the upgrade and existing data")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright:

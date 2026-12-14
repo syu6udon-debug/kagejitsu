@@ -189,3 +189,7 @@ form[data-form="paper"] > .actions {
 .focus-card summary { min-height:44px }
 
 .focus-card h2, .focus-target { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden }
+
+.outline-row .btn { text-align:left; white-space:normal; overflow-wrap:anywhere }
+.outline-row > small { flex-shrink:0 }
+.section-record h3, .section-record small { overflow-wrap:anywhere }

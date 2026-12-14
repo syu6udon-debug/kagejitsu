@@ -111,6 +111,86 @@ test('a mixed allocation needs manual marks only for the affected selected secti
   assert.equal(paperResult({...combined,autoFill:true,unverified:true}).score,null);
   assert.deepEqual(paperResult({...combined,autoFill:true,unverified:true}).previewScores,[null,null,null,null,null]);
 });
+const allocationQuestions=[
+  {number:'1',answerNumbers:['1'],points:2,unit:'架空固定',grading:{kind:'fixed'}},
+  {number:'2',answerNumbers:['2','3'],points:3,unit:'架空完全',grading:{kind:'allCorrect'}},
+  {number:'3',answerNumbers:['4','5'],points:3,unit:'架空順不同',grading:{kind:'unordered'}},
+  {number:'4',answerNumbers:['6','7'],points:4,unit:'架空部分',grading:{kind:'partial'}},
+];
+test('unknown aggregation keeps registered unit scores separate and requires scope confirmation',()=>{
+  const snapshot=paper(0,{additive:false,sections:[{number:'1',points:12,questions:allocationQuestions}],
+    scores:[null],missed:['0:1','0:2'],unitScoring:{marks:{'0:3':2}}});
+  const preview=paperResult(validatePaper(snapshot));
+  assert.deepEqual(preview.allocations[0].units.map(unit=>unit.score),[2,0,0,2]);
+  assert.equal(preview.previewScores[0],4);
+  assert.equal(preview.score,null);
+  assert.equal(paperResult({...snapshot,confirmed:true}).sectionScores[0],null);
+  const oneScope={...snapshot,confirmed:true,unitScoring:{...snapshot.unitScoring,sections:['0']}};
+  assert.equal(paperResult(validatePaper(oneScope)).sectionScores[0],4);
+  assert.equal(paperResult(oneScope).score,null);
+  const complete={...oneScope,unitScoring:{...oneScope.unitScoring,total:true}};
+  assert.equal(paperResult(validatePaper(complete)).score,4);
+  assert.deepEqual(selectedErrors(complete).map(row=>row.key),['0:1','0:2','0:3']);
+  const byUnit=paperUnitStats([{paper:complete,subject:'物理',attempt:'first'}]);
+  assert.equal(byUnit.find(row=>row.unit==='架空完全').loss,3);
+  assert.equal(byUnit.find(row=>row.unit==='架空部分').loss,2);
+  const override={...complete,unitScoring:{...complete.unitScoring,marks:{'0:1':3,'0:3':0}}};
+  assert.equal(paperResult(validatePaper(override)).score,5);
+  assert.deepEqual(selectedErrors(override).map(row=>row.key),['0:2','0:3']);
+});
+test('verified scope does not legalize missing or overlapping allocations or override a known total adjustment',()=>{
+  const section={number:'1',points:12,additive:true,questions:allocationQuestions};
+  const snapshot=paper(0,{additive:false,totalAdditive:false,confirmed:true,scores:[null],sections:[section],
+    unitScoring:{marks:{'0:3':0}}});
+  assert.equal(paperResult(validatePaper(snapshot)).sectionScores[0],8);
+  assert.equal(paperResult(snapshot).score,null);
+  assert.throws(()=>validatePaper({...snapshot,unitScoring:{total:true}}));
+  assert.equal(paperResult(validatePaper({...snapshot,totalAdditive:true})).score,8);
+  assert.equal(paperResult({...snapshot,unverified:true,unitScoring:{}}).previewScores[0],null);
+  for (const questions of [
+    allocationQuestions.map((q,j)=>j===0?{...q,answerNumbers:['2']}:q),
+    allocationQuestions.map((q,j)=>j===0?{...q,points:undefined}:q),
+  ]) {
+    const incomplete={...snapshot,sections:[{...section,questions}]};
+    assert.equal(paperResult(validatePaper(incomplete)).sectionScores[0],null);
+    assert.throws(()=>validatePaper({...incomplete,unitScoring:{marks:{'0:0':1}}}));
+  }
+  const notSelected=paper(2,{selected:['2','3','4'],unitScoring:{marks:{'4:0':0}}});
+  assert.throws(()=>validatePaper(notSelected),/配点を確認/);
+});
+test('an incomplete points map can use a verified remainder without inventing per-unit points',()=>{
+  const questions=allocationQuestions.map((q,j)=>j===3?{...q,points:undefined}:q);
+  const snapshot=paper(0,{additive:false,totalAdditive:true,confirmed:true,scores:[null],missed:['0:1','0:3'],
+    sections:[{number:'1',points:12,questions}],unitScoring:{sections:['0']}});
+  const missing=paperResult(validatePaper(snapshot));
+  assert.equal(missing.allocations[0].remainingMax,4);
+  assert.equal(missing.score,null);
+  const complete={...snapshot,unitScoring:{...snapshot.unitScoring,remainders:{0:0}}};
+  assert.equal(paperResult(validatePaper(complete)).score,5);
+  assert.equal(paperUnitStats([{paper:complete,subject:'物理',attempt:'first'}])
+    .find(row=>row.unit==='架空部分').lossCount,0);
+  assert.throws(()=>validatePaper({...complete,unitScoring:{remainders:{0:5}}}));
+});
+test('75 fictional papers with 2,727 units import without changing conservative round flags',()=>{
+  const templates=Array.from({length:75},(_,i)=>({
+    ...template,id:'fictional-scoring-'+i,runs:[{round:1,additive:false,totalAdditive:true,sections:[{
+      number:'1',additive:true,points:i<27?37:36,questions:Array.from({length:i<27?37:36},(_,j)=>({
+        number:String(j+1),answerNumbers:[String(j*2+1),String(j*2+2)],points:1,
+        grading:{kind:['allCorrect','unordered','partial'][j%3]},
+      })),
+    }]}],
+  }));
+  const imported=importBatch({kind:'practice-templates',version:1,templates},'practice-templates');
+  assert.equal(imported.reduce((n,t)=>n+t.runs[0].sections[0].questions.length,0),2727);
+  for (const item of imported) {
+    const snapshot=paperSnapshot(item,item.runs[0]);
+    const marks=Object.fromEntries(snapshot.sections[0].questions.flatMap((q,j)=>q.grading.kind==='partial'?[[`0:${j}`,0.5]]:[]));
+    const score=paperResult(validatePaper({...snapshot,selected:[],scores:[null],confirmed:true,
+      manualScore:null,missed:['0:0'],unitScoring:{marks}})).score;
+    assert.equal(snapshot.additive,false);
+    assert.equal(score,snapshot.sections[0].points-1-Object.keys(marks).length/2);
+  }
+});
 test('unit rates use complete answer evidence and separate first and repeat attempts',()=>{
   const rows = [
     { paper:paper(0,{missed:['0:0'],confirmed:true}), attempt:'first' },

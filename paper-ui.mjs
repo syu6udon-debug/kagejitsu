@@ -31,8 +31,8 @@ function scoreInput(label, name, value, max, attrs='') {
     <small id="${hint}" class="score-limit">/ ${dec(max)}点</small>
   </span><small id="${origin}" class="score-origin" hidden></small></label>`;
 }
-const marks = (label, name, value, checked) =>
-  `<label class="check"><input type="checkbox" name="${name}" value="${e(value)}"${checked?' checked':''}><span>${e(label)}</span></label>`;
+const marks = (label, name, value, checked, detail='') =>
+  `<label class="check"><input type="checkbox" name="${name}" value="${e(value)}"${checked?' checked':''}><span>${e(label)}${detail}</span></label>`;
 
 export function paperForm(template, paper, row, plan, entry, practiceDate) {
   return form('paper', grid(
@@ -54,25 +54,54 @@ export function paperForm(template, paper, row, plan, entry, practiceDate) {
 
 export function paperDetails(template, paper, result, draft) {
   const { indices } = result;
+  const guide=paper.unitScoring
+    ? '固定配点・完全正答・順不同は、採点単位全体が0点ならチェックします。部分点は得点を入力します。'
+    : '誤答・未解答・部分点にチェックしてください。';
   return `<div class="fields paper-breakdown">
-    <h3>大問別得点・誤答</h3><p><small>誤答・未解答・部分点にチェックし、丸つけが済んだら下の「全問の丸つけ完了」を選んでください。</small></p>
+    <h3>大問別得点・誤答</h3><p><small>${guide}</small></p>
     ${indices.map(i => {
       const section=paper.sections[i];
       const questions=errorOptions(section);
       const notes=questions.filter(question=>question.unit || question.grading);
+      const allocation=result.allocations[i];
+      const corrections=[];
       return `<fieldset class="paper-fields paper-section"><legend>大問 ${e(section.number)}</legend>
         ${scoreInput(`大問 ${section.number} の得点`,'section'+i,draft.scores[i],section.points,'data-section-score="'+i+'"')}
+        ${allocation?.needsConfirmation ? marks(allocation.remainingMax===null ?
+          '採点表で、この大問は採点単位の単純合計と確認した' :
+          '採点表で、登録済みと配点未登録の合計がこの大問の得点と確認した',
+          'section-sum',i,draft.sectionSums.has(String(i))) : ''}
         <div class="paper-questions">${questions.map((q,j)=>{
           const key=errorKey(i,j);
           const caption=q.number ? ['小問 '+q.number,q.answerNumbers?.length && '解答番号 '+q.answerNumbers.join('・')].filter(Boolean).join(' · ') : '大問全体（誤答あり）';
+          const unit=allocation?.units[j];
+          if (unit) {
+            const unitInput=unit.mode==='manual' || unit.mode==='binary' ?
+              scoreInput('小問 '+q.number+' の得点','unit-'+key,draft.unitMarks[key],q.points,'data-unit-score="'+key+'"') : '';
+            if (unit.mode==='binary') {
+              corrections.push(unitInput);
+              return marks(caption+' · 単位全体で0点','missed',key,draft.missed.has(key),
+                `<br><small data-unit-result="${j}"></small>`);
+            }
+            const status=unit.mode==='overlap' ? '解答欄の重複あり' : q.points===undefined ? '配点未登録' : '配点未確認';
+            return `<div>${marks(caption,'missed',key,draft.missed.has(key))}
+              ${unitInput || '<small>'+status+(q.points===undefined ? '' : ' · 登録配点 '+dec(q.points)+'点')+'</small>'}</div>`;
+          }
           return marks(caption,'missed',key,draft.missed.has(key));
         }).join('')}</div>
+        ${corrections.length ? `<details>
+          <summary>固定配点・一括採点の点を修正</summary><div class="fields">${corrections.join('')}</div>
+        </details>` : ''}
+        ${allocation && allocation.remainingMax!==null ?
+          scoreInput('配点未登録の範囲の合計得点','remainder-'+i,draft.remainders[i],allocation.remainingMax,'data-remainder-score="'+i+'"') : ''}
         ${section.field || notes.length ? `<details><summary>単元・配点条件</summary>
           ${section.field?`<p><small>${e(section.field)}</small></p>`:''}
           ${notes.map(q=>`<p><small>${e([q.number && '小問 '+q.number,q.unit,condition[q.grading?.kind],q.grading?.note].filter(Boolean).join(' · '))}</small></p>`).join('')}
         </details>`:''}</fieldset>`;
     }).join('')}
-    ${check('全問の丸つけ完了（チェックしていない登録項目は正解）','confirmed',draft.confirmed)}
+    ${result.needsTotalConfirmation ? check('採点表で、大問の単純合計が総合点と確認した','total-sum',draft.totalSum) : ''}
+    ${check(paper.unitScoring?'全問の丸つけ完了（未チェックの固定配点・一括採点は満点）':
+      '全問の丸つけ完了（チェックしていない登録項目は正解）','confirmed',draft.confirmed)}
     ${template.source ? `<details><summary>出典</summary><p><small>${e(template.source.description)}（${sourceStatus[template.source.status]}）</small></p></details>` : ''}
   </div>`;
 }
@@ -84,6 +113,8 @@ export function readPaperForm(form, snapshot) {
     const raw = data.get(name);
     return raw === null || raw === '' ? null : Number(raw);
   };
+  const marksFrom = attr => Object.fromEntries(Array.from(form.querySelectorAll('[data-'+attr+']'),field=>[field.getAttribute('data-'+attr),value(field.name)])
+    .filter(([,score])=>score!==null));
   return {
     ...snapshot,
     selected:data.getAll('choice'),
@@ -91,6 +122,12 @@ export function readPaperForm(form, snapshot) {
     missed:data.getAll('missed'),
     confirmed:data.has('confirmed'),
     manualScore:value('manual'),
+    ...(snapshot.unitScoring && {unitScoring:{
+      marks:marksFrom('unit-score'),
+      remainders:marksFrom('remainder-score'),
+      sections:data.getAll('section-sum'),
+      ...(data.has('total-sum') && {total:true}),
+    }}),
   };
 }
 

@@ -213,7 +213,7 @@ def verify_update(page, site, previous, url):
     assert "release-unrelated" in caches
     old_shell = {key for key in old_caches if key.startswith("kagejitsu-shell:")}
     assert len(old_shell)==1 and old_caches - caches == old_shell
-    assert caches - old_caches == {"kagejitsu-shell:v1.7.1"}
+    assert caches - old_caches == {"kagejitsu-shell:v1.7.2"}
     assert len(caches - old_caches) == 1
     page.get_by_role("button", name="編集", exact=True).click()
     expect(dialog.locator('[name="missed"][value="0:0"]')).to_be_checked()
@@ -236,7 +236,7 @@ def verify_update(page, site, previous, url):
         page.clock.set_fixed_time("2026-12-12T12:00:00Z")
         page.reload()
         expect(page.locator("#next-action")).not_to_contain_text("本日の計画完了")
-    print(f"PASS service-worker update: {previous} to v1.7.1, byte-identical storage until write, old v3 records preserved")
+    print(f"PASS service-worker update: {previous} to v1.7.2, byte-identical storage until write, old v3 records preserved")
 
 
 

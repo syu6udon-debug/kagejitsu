@@ -276,6 +276,20 @@ def verify_paper(page, temp):
     go(page, "practice")
     template = json.loads((fixture_dir / "practice-templates.json").read_text())
     template["templates"][0]["runs"][0]["sections"][0]["questions"][0]["correctAnswers"] = ["架空の非表示正答"]
+    template["templates"][0]["runs"].append({
+        "round":4,"additive":False,"sections":[
+            {"number":"1","points":12,"questions":[
+                {"number":str(i+1),"answerNumbers":numbers,"points":points,"grading":{"kind":kind},
+                 "unit":"架空の単位"+str(i+1)}
+                for i,(numbers,points,kind) in enumerate([
+                    (["1"],2,"fixed"),(["2","3"],3,"allCorrect"),(["4","5"],3,"unordered"),(["6","7"],4,"partial")
+                ])
+            ]},
+            {"number":"2","points":6,"questions":[
+                {"number":"1","points":5,"grading":{"kind":"other"},"unit":"架空の条件付き単位"}
+            ]},
+        ],
+    })
     # A second material in the same file proves the whole batch is committed together.
     second = dict(template["templates"][0], id="another-fixture", title="架空の別教材",
                   source={"status":"unverified","description":"未確認の架空配点"})
@@ -335,6 +349,7 @@ def verify_paper(page, temp):
     assert state(page)["practices"][-1]["paper"]["scores"] == [0,None]
     page.locator('[data-action="practice"][data-id]').filter(has_text="編集").first.click()
     field(dialog,"section1",4)
+    dialog.locator('[name="total-sum"]').check()
     score_input("manual","4",True)
     submit(dialog)
 
@@ -374,7 +389,7 @@ def verify_paper(page, temp):
     error("1:0").check()
     expect(dialog.locator("#section1-origin")).to_have_text("配点から算出できません")
     dialog.locator('[name="confirmed"]').check()
-    result("得点が空欄の大問、または自己採点の総合点を入力できます。")
+    result("空欄の採点単位や大問、または自己採点の総合点を入力できます。")
     submit(dialog)
     assert state(page)["practices"][-1]["score"] is None
 
@@ -489,6 +504,40 @@ def verify_paper(page, temp):
     field(dialog,"manual",0)
     submit(dialog)
     assert state(page)["practices"][-1]["paper"]["manualScore"] == 0
+
+    select_run(4)
+    assert "架空の単位" not in dialog.inner_html()
+    reveal()
+    assert dialog.locator('[name="missed"][value="0:1"]').count()==1
+    error("0:1").check()
+    expect(dialog.locator(".paper-section").first.locator('[data-unit-result="1"]')).to_have_text("仮 0 / 3点")
+    field(dialog,"unit-0:3",2)
+    field(dialog,"unit-1:0",4)
+    confirmed.check()
+    score_input("manual","",False)
+    score_input("section0","",False)
+    dialog.locator('[name="section-sum"][value="0"]').check()
+    score_input("section0","7",True)
+    dialog.locator('[name="section-sum"][value="1"]').check()
+    score_input("section1","",False)
+    field(dialog,"remainder-1",0)
+    score_input("section1","4",True)
+    score_input("manual","",False)
+    dialog.locator('[name="total-sum"]').check()
+    score_input("manual","11",True)
+    submit(dialog)
+    row=state(page)["practices"][-1]
+    assert row["paper"]["additive"] is False and row["paper"]["manualScore"] is None
+    assert row["paper"]["scores"]==[None,None] and row["score"]==11
+    assert row["paper"]["unitScoring"]["marks"]=={"0:3":2,"1:0":4}
+    assert row["paper"]["unitScoring"]["remainders"]=={"1":0}
+    assert [r["number"] for r in state(page)["reviews"] if r["practiceId"]==row["id"]]==["1 / 2","1 / 4","2 / 1"]
+    page.reload()
+    expect(page.get_by_role("heading",name="演習履歴")).to_be_visible()
+    page.locator(f'[data-action="practice"][data-id="{row["id"]}"]').click()
+    score_input("manual","11",True)
+    expect(dialog.locator('[name="unit-0:3"]')).to_have_value("2")
+    close(dialog)
     page.context.set_offline(False)
 
 

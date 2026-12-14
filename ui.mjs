@@ -18,8 +18,8 @@ const paths = {
 export const icon = name => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] ?? ''}</svg>`;
 export const btn = (label, action, id = '', cls = '', glyph = '') => `<button type="button" data-action="${e(action)}" data-id="${e(id)}" class="btn ${cls}"${label ? '' : ` aria-label="${glyph === 'close' ? '閉じる' : '設定'}"`}>${glyph ? icon(glyph) : ''}${e(label)}</button>`;
 export const link = (label, page) => `<a class="btn ghost" href="#${page}">${e(label)}${icon('arrow')}</a>`;
-export const pageHead = (en, title, subtitle = '') => `<div class="page-head"><p class="eyebrow">${en}</p><h1>${title}</h1>${subtitle ? `<p class="muted">${subtitle}</p>` : ''}</div>`;
-export const sectionHead = (en, title, action = '') => `<div class="section-head"><div><p class="eyebrow">${en}</p><h2>${title}</h2></div>${action}</div>`;
+export const pageHead = (title, subtitle = '') => `<div class="page-head"><h1>${title}</h1>${subtitle ? `<p class="muted">${subtitle}</p>` : ''}</div>`;
+export const sectionHead = (title, action = '') => `<div class="section-head"><div><h2>${title}</h2></div>${action}</div>`;
 export const empty = (message, glyph = 'practice') => `<div class="empty">${icon(glyph)}${e(message)}</div>`;
 export const pill = label => `<span class="pill">${e(label)}</span>`;
 export const panel = (title, body) => `<section class="panel"><h2>${title}</h2>${body}</section>`;

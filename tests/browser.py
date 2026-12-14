@@ -96,7 +96,7 @@ def verify_desktop(page, temp):
     close(dialog)
 
     go(page, "review")
-    expect(page.get_by_role("heading", name="今後の復習")).to_be_visible()
+    expect(page.locator("summary").get_by_text("今後の復習",exact=False)).to_be_visible()
     page.get_by_role("button", name="学習計画を追加").click()
     field(dialog, "title", "力学の復習")
     submit(dialog)
@@ -281,6 +281,7 @@ def verify_paper(page, temp):
     template["templates"].append(second)
     bad = temp / "bad-template.json"
     bad.write_text(json.dumps({**template,"templates":[*template["templates"],{}]}))
+    page.get_by_text("テンプレートの管理",exact=True).click()
     page.get_by_role("button", name="演習テンプレートJSONを読み込む").click()
     dialog.get_by_label("JSONファイル").set_input_files(bad)
     submit(dialog, "読み込む")
@@ -308,13 +309,13 @@ def verify_paper(page, temp):
     def result(text):
         expect(dialog.locator("#paper-score")).to_have_text(text)
 
-    expect(dialog.get_by_label("教材・試験回",exact=True).locator('option[value="fictional-physics-2026:1"]')).to_contain_text("未演習")
+    expect(dialog.get_by_label("教材・試験回",exact=True).locator('option[value="fictional-physics-2026:1"]')).to_contain_text("-未")
     select_run(1,picker_open=True)
     safe = dialog.inner_html()
     for spoiler in ["等加速度運動","解答番号","運動方程式","架空の非表示正答"]:
         assert spoiler not in safe
     field(dialog,"manual",0)
-    result("総合 0 / 20 点")
+    result("")
     submit(dialog)
     assert state(page)["practices"][-1]["score"] == 0
     expect(page.get_by_text("誤答未確認",exact=False)).to_be_visible()
@@ -322,26 +323,26 @@ def verify_paper(page, temp):
     select_run(2)
     reveal()
     field(dialog,"section0",0)
-    result("総合得点：未入力（20 点満点）")
+    result("")
     submit(dialog)
     assert state(page)["practices"][-1]["score"] is None
     assert state(page)["practices"][-1]["paper"]["scores"] == [0,None]
     page.locator('[data-action="practice"][data-id]').filter(has_text="編集").first.click()
     field(dialog,"section1",4)
-    result("総合 4 / 20 点")
+    result("集計 4点")
     submit(dialog)
 
     select_run(1)
     reveal()
     assert "架空の非表示正答" not in dialog.inner_html()
     error("0:0").check()
-    result("総合得点：未入力（20 点満点）")
+    result("")
     dialog.locator('[name="confirmed"]').check()
-    result("総合 16 / 20 点 · 失点 4 点")
+    result("集計 16点 · 失点 4点")
     field(dialog,"manual",17)
     field(dialog,"section0",5)
     field(dialog,"section1",10)
-    result("総合 17 / 20 点（大問の合計 15 点。自己採点の総合点を採用）")
+    result("大問の合計は 15点です。自己採点の総合点を保存します。")
     submit(dialog)
     row = state(page)["practices"][-1]
     assert row["score"] == 17
@@ -353,7 +354,7 @@ def verify_paper(page, temp):
     error("1:0").check()
     expect(dialog.get_by_text("誤答だけでは失点を確定できません。",exact=False)).to_be_visible()
     dialog.locator('[name="confirmed"]').check()
-    result("総合得点：未入力（20 点満点）")
+    result("")
     submit(dialog)
     assert state(page)["practices"][-1]["score"] is None
 
@@ -363,16 +364,17 @@ def verify_paper(page, temp):
     assert "選択単元" not in dialog.inner_html()
     for number in ["2","3","4"]:
         dialog.locator(f'[name="choice"][value="{number}"]').check()
+    dialog.locator(".paper-section").filter(has_text="架空の選択単元B").get_by_text("単元・配点条件",exact=True).click()
     expect(dialog.get_by_text("架空の選択単元B",exact=False)).to_be_visible()
     assert "架空の選択単元D" not in dialog.inner_html()
     error("2:0").check()
     dialog.locator('[name="confirmed"]').check()
-    result("総合 30 / 40 点 · 失点 10 点")
+    result("集計 30点 · 失点 10点")
     dialog.locator('[name="choice"][value="4"]').uncheck()
     dialog.locator('[name="choice"][value="5"]').check()
     assert error("2:0").is_checked()
     assert not dialog.locator('[name="confirmed"]').is_checked()
-    result("総合得点：未入力（45 点満点）")
+    result("")
     dialog.locator('[name="choice"][value="5"]').uncheck()
     dialog.locator('[name="choice"][value="4"]').check()
     dialog.locator('[name="confirmed"]').check()
@@ -385,11 +387,12 @@ def verify_paper(page, temp):
     reveal()
     dialog.get_by_label("試行",exact=True).select_option("redo")
     dialog.locator('[name="confirmed"]').check()
-    result("総合 20 / 20 点 · 失点 0 点")
+    result("集計 20点 · 失点 0点")
     submit(dialog)
     expect(page.get_by_text("全問正解（丸つけ確認済み）",exact=False)).to_be_visible()
 
     go(page,"analytics")
+    page.get_by_text("大問・小問別の分析",exact=True).click()
     expect(page.get_by_role("heading",name="大問別得点")).to_be_visible()
     expect(page.get_by_role("heading",name="紙の演習の単元別集計")).to_be_visible()
     unit = page.locator(".row").filter(has=page.get_by_role("heading",name="等加速度運動",exact=True))
@@ -401,7 +404,9 @@ def verify_paper(page, temp):
     expect(page.get_by_role("heading",name="架空の選択単元B")).to_be_visible()
 
     go(page,"review")
-    row=page.locator(".row").filter(has_text="等加速度運動").first
+    row=page.locator(".row:visible").filter(has_text="等加速度運動").first
+    if not row.count():
+        page.locator("summary").filter(has_text="今後の復習").click()
     expect(row).to_contain_text("架空の物理参考書")
     row.get_by_role("button",name="詳細").click()
     expect(dialog.get_by_text("p. 12–19 · 問題 1–5、例題A",exact=False)).to_be_visible()
@@ -435,6 +440,7 @@ def verify_planner(page):
     submit(dialog)
 
     go(page,"practice")
+    page.get_by_text("テンプレートの管理",exact=True).click()
     page.get_by_role("button",name="演習テンプレートJSONを読み込む",exact=True).click()
     dialog.get_by_label("JSONファイル").set_input_files(Path(__file__).parent.parent / "templates/practice-templates.json")
     submit(dialog,"読み込む")
@@ -628,7 +634,7 @@ def verify_adaptive(page):
     start.click()
     for i,aid in enumerate(["solo","help"]):
         dialog.get_by_role("button",name="自己採点・結果を記録").click()
-        dialog.get_by_text("自力・解説参照の記録（任意）").click()
+        dialog.get_by_text("正式名称・教材情報").click()
         dialog.get_by_label("解答時の状況（任意）").select_option(aid)
         dialog.get_by_role("button",name="丸つけ後の詳細を表示").click()
         dialog.locator('[name="confirmed"]').check()
@@ -807,30 +813,30 @@ def verify_quick_record(page, temp):
     go(page,"practice")
     page.get_by_role("button",name="テンプレートから記録").click()
     picker=dialog.get_by_label("教材・試験回",exact=True)
-    expect(picker.locator('option[value="days:1"]')).to_have_text("共テ-数ⅠA-21年-本1-未演習")
-    expect(picker.locator('option[value="days:2"]')).to_have_text("共テ-数ⅠA-21年-本2-未演習")
+    expect(picker.locator('option[value="days:1"]')).to_have_text("共テ-数ⅠA-21年-本1-未")
+    expect(picker.locator('option[value="days:2"]')).to_have_text("共テ-数ⅠA-21年-本2-未")
     field(dialog,"paper-query","架空の正式な数学問題集")
     expect(picker.locator("option")).to_have_count(2)
     picker.select_option("days:2")
     submit(dialog,"入力へ")
-    expect(dialog.get_by_role("heading")).to_have_text("共テ-数ⅠA-21年-本2-未演習")
+    expect(dialog.get_by_role("heading")).to_have_text("共テ-数ⅠA-21年-本2-未")
     assert "等加速度運動" not in dialog.inner_html()
     dialog.get_by_text("正式名称・教材情報",exact=True).click()
     expect(dialog.get_by_text("架空の正式な数学問題集 第2回",exact=True)).to_be_visible()
     field(dialog,"manual",0)
     submit(dialog)
-    expect(page.get_by_role("heading",name="共テ-数ⅠA-21年-本2-演習済")).to_be_visible()
+    expect(page.get_by_role("heading",name="共テ-数ⅠA-21年-本2-済")).to_be_visible()
     assert state(page)["practices"][0]["title"]=="架空の正式な数学問題集 第2回"
     assert state(page)["practices"][0]["score"]==0
     page.get_by_role("button",name="テンプレートから記録").click()
     dialog.get_by_label("演習状況").select_option("recorded")
     expect(picker.locator("option")).to_have_count(1)
-    expect(picker.locator("option")).to_have_text("共テ-数ⅠA-21年-本2-演習済")
+    expect(picker.locator("option")).to_have_text("共テ-数ⅠA-21年-本2-済")
     dialog.get_by_label("演習状況").select_option("new")
     field(dialog,"paper-query","追試験")
-    expect(picker.locator("option")).to_have_text("共テ-物理-25年-追-未演習")
+    expect(picker.locator("option")).to_have_text("共テ-物理-25年-追-未")
     field(dialog,"paper-query","Vパック")
-    expect(picker.locator("option")).to_have_text("Vパック-物理-第1回-未演習")
+    expect(picker.locator("option")).to_have_text("パV-物理-1-未")
     assert dialog.evaluate("node => node.scrollWidth <= node.clientWidth + 1")
     close(dialog)
 

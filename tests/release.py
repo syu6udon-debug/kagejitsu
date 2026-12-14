@@ -135,7 +135,11 @@ def elapsed(label, action):
 
 
 def import_file(page, button, path):
-    page.get_by_role("button", name=button, exact=True).click()
+    management=page.get_by_text("テンプレートの管理",exact=True)
+    control=page.get_by_role("button",name=button,exact=True)
+    if button.startswith("演習テンプレート") and management.count() and not control.is_visible():
+        management.click()
+    control.click()
     dialog = page.locator("dialog")
     dialog.get_by_label("JSONファイル").set_input_files(path)
     return dialog
@@ -209,7 +213,7 @@ def verify_update(page, site, previous, url):
     assert "release-unrelated" in caches
     old_shell = {key for key in old_caches if key.startswith("kagejitsu-shell:")}
     assert len(old_shell)==1 and old_caches - caches == old_shell
-    assert caches - old_caches == {"kagejitsu-shell:v1.6.0"}
+    assert caches - old_caches == {"kagejitsu-shell:v1.7.0"}
     assert len(caches - old_caches) == 1
     page.get_by_role("button", name="編集", exact=True).click()
     expect(dialog.locator('[name="missed"][value="0:0"]')).to_be_checked()
@@ -232,7 +236,7 @@ def verify_update(page, site, previous, url):
         page.clock.set_fixed_time("2026-12-12T12:00:00Z")
         page.reload()
         expect(page.locator("#next-action")).not_to_contain_text("本日の計画完了")
-    print(f"PASS service-worker update: {previous} to v1.6.0, byte-identical storage until write, old v3 records preserved")
+    print(f"PASS service-worker update: {previous} to v1.7.0, byte-identical storage until write, old v3 records preserved")
 
 
 
@@ -262,11 +266,15 @@ def verify_template_update(page, temp):
         assert after[key]==before[key]
     go(page,"review")
     row=page.locator(".row").filter(has=page.get_by_role("heading",name=plan_label(page,scheduled),exact=True))
+    if not row.is_visible():
+        page.locator("summary").get_by_text("今後の学習計画",exact=False).click()
     row.get_by_role("button",name="この回を記録").click()
+    dialog.get_by_text("正式名称・教材情報").click()
     expect(dialog.get_by_text("最新の登録内容",exact=False)).to_be_visible()
     close(dialog)
     go(page,"practice")
     page.get_by_role("button",name="編集",exact=True).click()
+    dialog.get_by_text("正式名称・教材情報").click()
     expect(dialog.get_by_text("記録時の試験回",exact=False)).to_be_visible()
     assert "更新後の架空単元" not in dialog.inner_html()
     close(dialog)
@@ -348,7 +356,7 @@ def verify_large(page, browser, device, url, temp):
         dialog.get_by_label("教材・試験回を検索").fill("過去問 ０７５")
         expect(dialog.get_by_label("教材・試験回",exact=True).locator("option")).to_have_count(1)
         submit(dialog, "入力へ")
-        expect(dialog.get_by_role("heading")).to_contain_text("演習済")
+        expect(dialog.get_by_role("heading")).to_contain_text("-済")
         dialog.get_by_text("正式名称・教材情報",exact=True).click()
         expect(dialog.get_by_text("架空の過去問 075 第1回",exact=True)).to_be_visible()
 
@@ -359,6 +367,7 @@ def verify_large(page, browser, device, url, temp):
     assert dialog.evaluate("node => node.scrollWidth <= node.clientWidth + 1")
     close(dialog)
     elapsed("Render analytics for 94 attempts", lambda: go(page,"analytics"))
+    page.get_by_text("大問・小問別の分析",exact=True).click()
     expect(page.get_by_role("heading",name="紙の演習の単元別集計")).to_be_visible()
     elapsed("Render review for 451 candidates", lambda: go(page,"review"))
     assert page.locator("#main .row").count() >= 451
@@ -448,7 +457,7 @@ def verify_large(page, browser, device, url, temp):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--previous", default="1b066dd", help="v1.5.2 Git revision for the service-worker check")
+    parser.add_argument("--previous", default="febe454", help="v1.6.0 Git revision for the service-worker check")
     parser.add_argument("--upgrade-only",action="store_true",help="Only check the upgrade and existing data")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright:

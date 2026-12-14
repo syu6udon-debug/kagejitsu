@@ -2,7 +2,7 @@ import { emptyStrategy, PREDICTION_BOOK, schoolMaterial, validateStrategy } from
 import { strategyView, priorityForm, schoolForm } from './strategy-ui.mjs';
 import { outlineBody, sectionRecordBody } from './section-ui.mjs';
 import { locateSection, includesProblem, problemReview, sectionRecord, undoSectionRecord, SECTION_RESULTS } from './section-progress.mjs';
-import { examKey, examLabels, planLabel } from './exam-labels.mjs';
+import { examKey, examLabels, planLabel, practiceLabel } from './exam-labels.mjs';
 import {
   TYPES, today, id, defaultState, validateState, validateKey, markReview, expandNumbers,
   grade, csv, timerElapsed, timerSeconds, escape as e,
@@ -12,7 +12,7 @@ import {
   practiceForm, bookForm, bookProgress, reviewForm, planForm, universityForm, settingsForm, targetsForm,
   autoPicker, autoForm, autoResult, reportForm, timerForm, sessionForm, backupStatus,
 } from './forms.mjs';
-import { btn, form, input } from './ui.mjs';
+import { btn, dec, form, input } from './ui.mjs';
 import demo from './demo.mjs';
 import { importBatch, mergeTemplate, paperSnapshot, validatePaper, paperResult, selectedErrors, paperError } from './paper.mjs';
 import { paperTitle, paperPicker, paperOptions, paperForm, paperDetails, readPaperForm, referenceBody } from './paper-ui.mjs';
@@ -97,8 +97,21 @@ function modal(title, body) {
   if (!dialog.open) dialog.showModal();
   else dialog.querySelector('.dialog-head button').focus({preventScroll:true});
   dialog.scrollTop=0;
+  fitDialogToViewport();
   tick();
 }
+function fitDialogToViewport() {
+  const viewport=window.visualViewport;
+  const keyboard=Boolean(dialog.open && viewport && viewport.scale===1 &&
+    document.documentElement.clientHeight-viewport.height>120);
+  dialog.toggleAttribute('data-keyboard',keyboard);
+  if (keyboard) {
+    dialog.style.setProperty('--dialog-visible-height',viewport.height+'px');
+    dialog.style.setProperty('--dialog-visible-top',viewport.offsetTop+'px');
+  }
+}
+window.visualViewport?.addEventListener('resize',fitDialogToViewport);
+window.visualViewport?.addEventListener('scroll',fitDialogToViewport);
 function persist(next, { restore=false } = {}) {
   if (readError && !restore) throw Error('保存データを読み込めないため、先にバックアップを復元してください。');
   try {
@@ -230,8 +243,9 @@ function openPaper(template, paper, row, plan, practiceDate) {
     expanded: paper.confirmed || paper.missed.length > 0 || paper.scores.some(score => score !== null),
     scores: paper.scores.slice(), missed: new Set(paper.missed), confirmed: paper.confirmed,
   };
-  const entry=examLabels(state).get(examKey(paper.templateId,paper.round));
-  modal(row?'演習記録を編集':entry?.label??paperTitle(template,paper.round),paperForm(template,paper,row,plan,entry,practiceDate));
+  const labels=examLabels(state);
+  const entry=labels.get(examKey(paper.templateId,paper.round));
+  modal(row?practiceLabel(row,labels):entry?.label??paperTitle(template,paper.round),paperForm(template,paper,row,plan,entry,practiceDate));
   renderPaperDetails(dialog.querySelector('[data-form="paper"]'));
 }
 function openTemplate(key, plan, practiceDate) {
@@ -256,8 +270,7 @@ function renderPaperDetails(target) {
     details.innerHTML = result ? paperDetails(draft.template,paper,result,draft) :
       '<p class="muted">選択問題を指定の数だけ選ぶと、記録する大問の詳細が表示されます。</p>';
   } else {
-    details.innerHTML = `<p><small>演習・丸つけが済んだら、大問別得点や誤答を記録できます。</small></p>
-      ${btn('丸つけ後の詳細を表示','paper-reveal')}`;
+    details.innerHTML = btn('丸つけ後の詳細を表示','paper-reveal');
   }
   updatePaper(target);
 }
@@ -266,18 +279,26 @@ function updatePaper(target) {
   const result = paperResult(paper);
   const output = target.querySelector('#paper-score');
   target.elements.manual.max = result?.max ?? 1000000;
-  let message = '各組で指定された数の大問を選んでください。';
+  const limit=target.querySelector('#paper-max');
+  const caption=result ? '/ '+dec(result.max)+'点' : '選択後に確定';
+  if (limit.textContent!==caption) limit.textContent=caption;
+  let warning=true;
+  let message='各組で指定された数の大問を選んでください。';
   if (result) {
-    if (target.querySelector('input:invalid[type="number"]')) message = '配点の範囲内で入力してください（小数は2桁まで）。';
-    else if (result.score === null) message = `総合得点：未入力（${result.max} 点満点）`;
-    else {
-      message = `総合 ${result.score} / ${result.max} 点`;
-      if (paper.manualScore !== null && result.subtotal !== null && result.subtotal !== paper.manualScore) {
-        message += `（大問の合計 ${result.subtotal} 点。自己採点の総合点を採用）`;
-      } else if (result.useInferred) message += ` · 失点 ${Math.round((result.max-result.score)*100)/100} 点`;
+    if (target.querySelector('input:invalid[type="number"]')) {
+      message='配点の範囲内で入力してください（小数は2桁まで）。';
+    } else if (result.conflictingConfirmation) {
+      message='失点がある場合は誤答を選ぶか、丸つけ完了のチェックを外してください。';
+    } else if (paper.manualScore!==null && result.subtotal!==null && result.subtotal!==paper.manualScore) {
+      message='大問の合計は '+dec(result.subtotal)+'点です。自己採点の総合点を保存します。';
+    } else {
+      warning=Boolean(paper.unverified);
+      message=paper.manualScore===null && result.score!==null ?
+        '集計 '+dec(result.score)+'点'+(result.useInferred?' · 失点 '+dec(result.max-result.score)+'点':'') : '';
     }
+    if (paper.unverified) message=[message,'配点未確認'].filter(Boolean).join(' · ');
   }
-  if (result && paper.unverified) message += '（配点未確認）';
+  output.classList.toggle('bad',warning);
   if (output.value !== message) output.value = message;
 }
 function importModal(type) {

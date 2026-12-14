@@ -43,8 +43,8 @@ export function nextAction(state,labels=examLabels(state)) {
       btn(focusAuto(state.settings)?'学習時間を確認':'学習時間と自動計画を設定','study-settings','','ghost');
     body=`<h2>${message}</h2>${action}`;
   }
-  return `<section id="next-action" class="panel focus-card" aria-label="次の学習"><p class="eyebrow">NEXT ACTION</p>${body}</section>
-    <section class="panel section"><h2>今日の進捗</h2><p>${complete} / ${plans.length} 件完了 · 学習実績 ${dec(total)} 分 / ${limit} 分</p></section>`;
+  return `<section id="next-action" class="panel focus-card" aria-label="次の学習"><p class="eyebrow">NEXT ACTION</p>${body}
+    <p class="focus-progress">今日 ${complete}/${plans.length}件完了 · 学習実績 ${dec(total)}/${limit}分</p></section>`;
 }
 
 export function focusTimeField(state, plan) {

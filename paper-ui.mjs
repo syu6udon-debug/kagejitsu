@@ -22,44 +22,58 @@ export function paperPicker(state,selected,query='',status='') {
     : empty('演習テンプレートを読み込むと、教材・試験回を選べます。') + `<div class="actions section">${importer}</div>`;
 }
 
-const scoreInput = (label, name, value, max, attrs = '') =>
-  input(label,name,value,'number',`min="0" max="${max}" step="0.01" inputmode="decimal" ${attrs}`);
+function scoreInput(label, name, value, max, attrs='') {
+  const hint=name==='manual' ? 'paper-max' : name+'-max';
+  return `<label class="score-field">${e(label)}<span class="score-control">
+    <input name="${e(name)}" type="number" value="${e(value)}" min="0" max="${max}" step="0.01" inputmode="decimal" aria-describedby="${hint}" ${attrs}>
+    <small id="${hint}" class="score-limit">/ ${dec(max)}点</small>
+  </span></label>`;
+}
 const marks = (label, name, value, checked) =>
-  `<label class="check"><input type="checkbox" name="${name}" value="${e(value)}"${checked?' checked':''}>${e(label)}</label>`;
+  `<label class="check"><input type="checkbox" name="${name}" value="${e(value)}"${checked?' checked':''}><span>${e(label)}</span></label>`;
+
 export function paperForm(template, paper, row, plan, entry, practiceDate) {
-  return form('paper', `<details><summary>正式名称・教材情報</summary>
-    <p>${e(row?.title??officialTitle(template,paper.round))}</p>
-    <p><small>${e([template.subject,template.publisher,template.year && '教材の登録年度 '+template.year,template.type,
-      ...(entry?.notes??[])].filter(Boolean).join(' · '))}</small></p></details>${row?'<p><small>記録時の試験回の構成・配点で表示します。</small></p>':plan?'<p><small>この試験回の最新の登録内容で記録します。</small></p>':''}` +
-    grid(input('演習日','date',row?.date??practiceDate??today(),'date','required'),select('試行','attempt',Object.entries(ATTEMPT),row?.attempt??plan?.auto?.run?.attempt??'first')) +
+  return form('paper', grid(
+    input('演習日','date',row?.date??practiceDate??today(),'date','required'),
+    select('試行','attempt',Object.entries(ATTEMPT),row?.attempt??plan?.auto?.run?.attempt??'first')) +
     (paper.choiceGroups ?? []).map((group,i) => `<fieldset class="paper-fields"><legend>選択問題 ${i+1}（${group.count}問を選択）</legend>
       <div class="actions">${group.sections.map(number=>marks('大問 '+number,'choice',number,paper.selected.includes(number))).join('')}</div></fieldset>`).join('') +
-    scoreInput('自己採点の総合得点（任意・優先）','manual',paper.manualScore,1000000) +
-    '<details><summary>自力・解説参照の記録（任意）</summary>'+aidField(row)+'</details>' +
-    '<div id="paper-details" tabindex="-1"></div>', {
-      id:row?.id,
-      actions:'<output id="paper-score" class="muted" aria-live="polite"></output>',
-    });
+    scoreInput('自己採点の総合得点','manual',paper.manualScore,1000000,'placeholder="未入力"') +
+    '<output id="paper-score" class="muted paper-output" aria-live="polite"></output>' +
+    '<div id="paper-details" tabindex="-1"></div>' +
+    `<details class="paper-meta"><summary>正式名称・教材情報</summary>
+      <div class="fields"><p>${e(row?.title??officialTitle(template,paper.round))}</p>
+      <p><small>${e([template.subject,template.publisher,template.year && '教材の登録年度 '+template.year,template.type,
+        ...(entry?.notes??[])].filter(Boolean).join(' · '))}</small></p>
+      ${row?'<p><small>記録時の試験回の構成・配点で表示します。</small></p>':plan?'<p><small>この試験回の最新の登録内容で記録します。</small></p>':''}
+      ${aidField(row)}</div>
+    </details>`, {id:row?.id});
 }
 
 export function paperDetails(template, paper, result, draft) {
   const { indices, eligible } = result;
-  const { sections } = paper;
-  return (template.source ? `<p><small>出典 ${e(template.source.description)}（${sourceStatus[template.source.status]}）</small></p>` : '') +
-    '<fieldset class="fields paper-fields"><legend>大問別得点・誤答</legend><p><small>紙で確定した大問別の点を入力できます。未解答・部分点を含め、正解以外を選んでください。</small></p>' +
-    indices.map(i => {
-      const s = sections[i];
-      return `<section class="paper-section"><h3>大問 ${e(s.number)} · ${e(s.field??'分野未入力')}</h3>
-      ${scoreInput(`大問 ${s.number} の得点（${dec(s.points)}点満点）`,'section'+i,draft.scores[i],s.points,'data-section-score="'+i+'"')}
-      ${errorOptions(s).map((q,j)=>{
-        const key=errorKey(i,j);
-        const label=q.number ? [`小問 ${q.number}`,q.answerNumbers?.length && '解答番号 '+q.answerNumbers.join('・'),q.unit,condition[q.grading?.kind],q.grading?.note].filter(Boolean).join(' · ') : '大問全体（誤答あり）';
-        return marks(label,'missed',key,draft.missed.has(key));
-      }).join('')}</section>`;
-    }).join('') +
-    check('全問の丸つけ完了（チェックしていない登録項目は正解）','confirmed',draft.confirmed) +
-    (eligible ? '' : '<p><small>誤答だけでは失点を確定できません。得点は紙で確定した値を入力してください。</small></p>') +
-    '</fieldset>';
+  return `<div class="fields paper-breakdown">
+    <h3>大問別得点・誤答</h3><p><small>誤答、未解答、部分点の項目にチェックしてください。</small></p>
+    ${indices.map(i => {
+      const section=paper.sections[i];
+      const questions=errorOptions(section);
+      const notes=questions.filter(question=>question.unit || question.grading);
+      return `<fieldset class="paper-fields paper-section"><legend>大問 ${e(section.number)}</legend>
+        ${scoreInput(`大問 ${section.number} の得点`,'section'+i,draft.scores[i],section.points,'data-section-score="'+i+'"')}
+        <div class="paper-questions">${questions.map((q,j)=>{
+          const key=errorKey(i,j);
+          const caption=q.number ? ['小問 '+q.number,q.answerNumbers?.length && '解答番号 '+q.answerNumbers.join('・')].filter(Boolean).join(' · ') : '大問全体（誤答あり）';
+          return marks(caption,'missed',key,draft.missed.has(key));
+        }).join('')}</div>
+        ${section.field || notes.length ? `<details><summary>単元・配点条件</summary>
+          ${section.field?`<p><small>${e(section.field)}</small></p>`:''}
+          ${notes.map(q=>`<p><small>${e([q.number && '小問 '+q.number,q.unit,condition[q.grading?.kind],q.grading?.note].filter(Boolean).join(' · '))}</small></p>`).join('')}
+        </details>`:''}</fieldset>`;
+    }).join('')}
+    ${check('全問の丸つけ完了（チェックしていない登録項目は正解）','confirmed',draft.confirmed)}
+    ${eligible ? '' : '<p><small>誤答だけでは失点を確定できません。自己採点の得点を入力できます。</small></p>'}
+    ${template.source ? `<details><summary>出典</summary><p><small>${e(template.source.description)}（${sourceStatus[template.source.status]}）</small></p></details>` : ''}
+  </div>`;
 }
 export function readPaperForm(data, snapshot) {
   const value = name => {

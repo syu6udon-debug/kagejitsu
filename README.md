@@ -2,6 +2,12 @@
 
 *Unleash Your Hidden Potential.* — 2027年度大学入試に向けた、個人用の演習・弱点・復習管理PWA。
 
+## 紙の自己採点から得点を入力
+
+**丸つけ後の詳細を表示**で誤答にチェックすると、確認できる配点から失点と仮得点が更新されます。**全問の丸つけ完了**を選ぶと、算出できる大問の得点と総合得点が入力され、そのまま保存できます。全問正解の場合は誤答を選ばずに完了を選びます。選択問題は実際に解いた大問を集計します。
+
+「自動入力」と表示された得点は直接修正できます。手入力を消して欄から離れると、計算できる得点が戻ります。特殊配点や配点不足で空欄の大問がある場合は、その大問の得点か紙で採点した総合点を入力できます。出典未確認の場合は総合点を自己採点で入力できます。Focus Modeでも同じ操作です。
+
 ## v1.7.0 Clean UI
 
 **演習 → テンプレートから記録**では「共テ-化学-23年-本-未」「パV-化学-1-済」のように表示します。「未」「済」は試験回の記録状況です。正式名と略称のどちらでも検索できます。
@@ -136,7 +142,7 @@ CHROMIUM_BIN=/usr/bin/chromium python3 -B tests/ui_layout.py
 # WebKitが利用できる環境でのエンジン別確認
 python3 -m playwright install webkit
 python3 -B tests/ui_layout.py --engine webkit
-# 大量データ・容量超過・v1.6.0からの更新を確認
+# 大量データ・容量超過・v1.7.0からの更新を確認
 CHROMIUM_BIN=/usr/bin/chromium python3 -B tests/release.py
 # Git履歴のあるチェックアウトで、他の旧版からの更新のみを確認
 python3 -B tests/release.py --previous a941e8b --upgrade-only

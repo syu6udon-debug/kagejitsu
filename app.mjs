@@ -15,7 +15,7 @@ import {
 import { btn, dec, form, input } from './ui.mjs';
 import demo from './demo.mjs';
 import { importBatch, mergeTemplate, paperSnapshot, validatePaper, paperResult, selectedErrors, paperError } from './paper.mjs';
-import { paperTitle, paperPicker, paperOptions, paperForm, paperDetails, readPaperForm, referenceBody } from './paper-ui.mjs';
+import { paperTitle, paperPicker, paperOptions, paperForm, paperDetails, readPaperForm, showPaperScore, referenceBody } from './paper-ui.mjs';
 
 import { WEEKDAYS, studyStages, studyPlan, runKey, dayLimit } from './study-plan.mjs';
 import { scheduleForm, studyPreview } from './study-plan-ui.mjs';
@@ -253,17 +253,19 @@ function openTemplate(key, plan, practiceDate) {
   const template = find('practiceTemplates',templateId);
   const run = template?.runs.find(r=>r.round===Number(round));
   if (!run) throw Error('教材・試験回が見つかりません。テンプレートを確認してください。');
-  openPaper({...template,source:run.source??template.source},{...paperSnapshot(template,run),selected:[],scores:run.sections.map(()=>null),
+  openPaper({...template,source:run.source??template.source},{...paperSnapshot(template,run),autoFill:true,selected:[],scores:run.sections.map(()=>null),
     missed:[],confirmed:false,manualScore:null},undefined,plan,practiceDate);
 }
 function renderPaperDetails(target) {
   const draft = paperDraft;
-  for (const field of target.querySelectorAll('[data-section-score]')) draft.scores[Number(field.dataset.sectionScore)] = field.value;
+  for (const field of target.querySelectorAll('[data-section-score]')) {
+    draft.scores[Number(field.dataset.sectionScore)] = field.hasAttribute('data-auto-score') ? '' : field.value;
+  }
   for (const mark of target.querySelectorAll('[name="missed"]')) {
     if (mark.checked) draft.missed.add(mark.value);
     else draft.missed.delete(mark.value);
   }
-  const paper = readPaperForm(new FormData(target), draft.paper);
+  const paper = readPaperForm(target, draft.paper);
   const details = target.querySelector('#paper-details');
   if (draft.expanded) {
     const result = paperResult(paper);
@@ -275,26 +277,42 @@ function renderPaperDetails(target) {
   updatePaper(target);
 }
 function updatePaper(target) {
-  const paper = readPaperForm(new FormData(target), paperDraft.paper);
+  const paper = readPaperForm(target, paperDraft.paper);
   const result = paperResult(paper);
   const output = target.querySelector('#paper-score');
-  target.elements.manual.max = result?.max ?? 1000000;
+  const total=target.elements.manual;
+  total.max = result?.max ?? 1000000;
+  const automatic=result && !paper.unverified ? result.subtotal : null;
+  showPaperScore(total,automatic,'');
   const limit=target.querySelector('#paper-max');
   const caption=result ? '/ '+dec(result.max)+'点' : '選択後に確定';
   if (limit.textContent!==caption) limit.textContent=caption;
   let warning=true;
   let message='各組で指定された数の大問を選んでください。';
   if (result) {
+    for (const field of target.querySelectorAll('[data-section-score]')) {
+      const i=Number(field.dataset.sectionScore);
+      const preview=result.previewScores[i];
+      const maximum=paper.sections[i].points;
+      const calculated=paper.scores[i]===null ? result.sectionScores[i] : paper.confirmed ? preview : null;
+      const hint=preview===null ? '配点から算出できません' : !paper.confirmed ?
+        '仮得点 '+dec(preview)+'点 · 失点 '+dec(maximum-preview)+'点' : '';
+      showPaperScore(field,calculated,hint,calculated===null ? undefined : '自動入力 · 失点 '+dec(maximum-calculated)+'点');
+    }
     if (target.querySelector('input:invalid[type="number"]')) {
       message='配点の範囲内で入力してください（小数は2桁まで）。';
     } else if (result.conflictingConfirmation) {
-      message='失点がある場合は誤答を選ぶか、丸つけ完了のチェックを外してください。';
+      message='得点と誤答の記録に差があります。誤答の選択を確認してください。';
     } else if (paper.manualScore!==null && result.subtotal!==null && result.subtotal!==paper.manualScore) {
       message='大問の合計は '+dec(result.subtotal)+'点です。自己採点の総合点を保存します。';
+    } else if (paper.confirmed && result.score===null) {
+      message=paper.unverified ? '自己採点の総合点を入力できます。' :
+        '得点が空欄の大問、または自己採点の総合点を入力できます。';
     } else {
       warning=Boolean(paper.unverified);
-      message=paper.manualScore===null && result.score!==null ?
-        '集計 '+dec(result.score)+'点'+(result.useInferred?' · 失点 '+dec(result.max-result.score)+'点':'') : '';
+      message=result.useInferred ? '失点 '+dec(result.max-result.previewSubtotal)+'点' :
+        !paper.confirmed && paperDraft.expanded && result.previewSubtotal!==null ?
+          '丸つけ確認前 · 仮得点 '+dec(result.previewSubtotal)+'点 · 失点 '+dec(result.max-result.previewSubtotal)+'点' : '';
     }
     if (paper.unverified) message=[message,'配点未確認'].filter(Boolean).join(' · ');
   }
@@ -765,11 +783,10 @@ const submissions = {
     finish(`自動予定 ${drafts.length} 件を反映しました。`);
   },
   'paper-open':data=>openTemplate(data.get('run')),
-  paper:(data,k)=>{
+  paper:(data,k,target)=>{
     const {template,paper:snapshot,plan}=paperDraft;
-    const paper=validatePaper(readPaperForm(data,snapshot));
-    const {score,max,conflictingConfirmation}=paperResult(paper);
-    if (conflictingConfirmation) throw Error('失点がある場合は誤答を選ぶか、全問の丸つけ完了のチェックを外してください。');
+    const paper=validatePaper(readPaperForm(target,snapshot));
+    const {score,max}=paperResult(paper);
     if (score===null && !paper.confirmed && !paper.missed.length && paper.scores.every(value=>value===null)) {
       throw Error('得点・誤答を入力するか、全問の丸つけ完了を確認してください。');
     }
@@ -972,11 +989,19 @@ function updateLibrary() {
 }
 document.addEventListener('input',event=>{
   const field=event.target;
-  if (field.form?.dataset.form==='paper' && field.name!=='choice') updatePaper(field.form);
+  if (field.form?.dataset.form==='paper' && field.matches('[data-paper-score],[name="missed"],[name="confirmed"]')) {
+    paperDraft.paper={...paperDraft.paper,autoFill:true};
+    field.removeAttribute('data-auto-score');
+    updatePaper(field.form);
+  }
   if (field.form?.dataset.form==='paper-open' && field.name==='paper-query') updatePaperOptions(field.form);
   if (field.name==='query'&&field.closest('[data-filter="library"]')) {
     flags.library.query=field.value; updateLibrary();
   }
+});
+document.addEventListener('focusout',event=>{
+  const field=event.target;
+  if (field.form?.dataset.form==='paper' && field.matches('[data-paper-score]') && field.value==='') updatePaper(field.form);
 });
 document.addEventListener('change',event=>{
   const field=event.target;
@@ -1007,6 +1032,7 @@ document.addEventListener('change',event=>{
   }
   if (target?.dataset.form==='paper-open' && field.name==='paper-status') updatePaperOptions(target);
   if (target?.dataset.form==='paper' && field.name==='choice') {
+    paperDraft.paper={...paperDraft.paper,autoFill:true};
     paperDraft.confirmed = false;
     renderPaperDetails(target);
   }

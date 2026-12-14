@@ -99,11 +99,9 @@ export function activeSectionIndices({ sections, choiceGroups = [], selected }) 
 export const errorOptions = s => s.questions ?? [{ number: '', references:s.references }];
 export const errorKey = (sectionIndex, questionIndex) => `${sectionIndex}:${questionIndex}`;
 const fixed = q => q.grading?.kind === 'fixed' && q.points !== undefined && (q.answerNumbers?.length ?? 1) === 1;
-function canCalculateLoss(paper, indices) {
-  return !paper.unverified && paper.additive && indices.every(i => {
-    const s = paper.sections[i];
-    return (!s.grading || s.grading.kind === 'fixed') && s.questions?.every(fixed) && sum(s.questions.map(q => q.points)) === s.points;
-  });
+function canCalculateSection(paper, section) {
+  return !paper.unverified && paper.additive && (!section.grading || section.grading.kind === 'fixed') &&
+    section.questions?.every(fixed) && sum(section.questions.map(q => q.points)) === section.points;
 }
 function errorAt(paper, key) {
   const [i, j] = key.split(':').map(Number);
@@ -136,9 +134,10 @@ export function migratePaper(paper) {
 const validScore = (n, max) => n === null || points(n, 0, max);
 export function validatePaper(paper) {
   const s = paper?.sections;
-  if (!fields(paper, 'templateId round additive sections choiceGroups selected scores missed confirmed manualScore unverified curriculum') || !code(paper.templateId) ||
+  if (!fields(paper, 'templateId round additive sections choiceGroups selected scores missed confirmed manualScore unverified curriculum autoFill') || !code(paper.templateId) ||
       !integer(paper.round, 1, 999) || typeof paper.additive !== 'boolean' || !sections(s) ||
-      !optional(paper.curriculum,value=>['new','old','unknown'].includes(value)) || !optional(paper.unverified,value=>value===true) || !validChoices(paper.choiceGroups, s) || !list(paper.selected, number => label(number, 40), 0, 50) ||
+      !optional(paper.autoFill,value=>value===true) || !optional(paper.curriculum,value=>['new','old','unknown'].includes(value)) ||
+      !optional(paper.unverified,value=>value===true) || !validChoices(paper.choiceGroups, s) || !list(paper.selected, number => label(number, 40), 0, 50) ||
       typeof paper.confirmed !== 'boolean' || !Array.isArray(paper.scores) || paper.scores.length !== s.length ||
       !paper.scores.every((n, i) => validScore(n, s[i].points)) ||
       !list(paper.missed, x => typeof x === 'string', 0, 550)) throw Error('大問別得点または誤答の形式が正しくありません。');
@@ -158,25 +157,31 @@ export function paperResult(paper) {
   if (!indices) return null;
   const { sections, scores, manualScore } = paper;
   const max = sum(indices.map(i => sections[i].points));
-  const eligible = canCalculateLoss(paper, indices);
   const missed = new Set(paper.missed);
-  const inferred = eligible && paper.confirmed
-    ? indices.map(i => sum(sections[i].questions.filter((_, j) => !missed.has(errorKey(i,j))).map(q => q.points)))
-    : null;
+  const previewScores = sections.map(() => null);
+  for (const i of indices) {
+    if (canCalculateSection(paper, sections[i])) {
+      previewScores[i] = sum(sections[i].questions.filter((_, j) => !missed.has(errorKey(i,j))).map(q => q.points));
+    }
+  }
+  const previewSubtotal = indices.every(i => previewScores[i] !== null)
+    ? sum(indices.map(i => previewScores[i])) : null;
   // A discrepancy with any authoritative mark makes inferred point losses unreliable.
-  const useInferred = inferred !== null &&
-    (manualScore === null || manualScore === sum(inferred)) &&
-    indices.every((i, j) => scores[i] === null || scores[i] === inferred[j]);
+  const useInferred = paper.confirmed && previewSubtotal !== null &&
+    (manualScore === null || manualScore === previewSubtotal) &&
+    indices.every(i => scores[i] === null || scores[i] === previewScores[i]);
   const sectionScores = scores.slice();
-  if (useInferred) {
-    indices.forEach((i, j) => { sectionScores[i] ??= inferred[j]; });
+  // Older backups keep their original all-or-nothing calculation.
+  if (useInferred || (paper.autoFill && paper.confirmed)) {
+    for (const i of indices) sectionScores[i] ??= previewScores[i];
   }
   const hasAllSections = indices.every(i => sectionScores[i] !== null);
   const subtotal = hasAllSections ? sum(indices.map(i => sectionScores[i])) : null;
   const score = manualScore ?? (paper.unverified ? null : subtotal);
   const conflictingConfirmation = paper.confirmed && !missed.size &&
     ((score !== null && score < max) || indices.some(i => scores[i] !== null && scores[i] < sections[i].points));
-  return { indices, score, max, sectionScores, subtotal, eligible, useInferred, conflictingConfirmation };
+  return { indices, score, max, sectionScores, subtotal, previewScores, previewSubtotal,
+    eligible:previewSubtotal !== null, useInferred, conflictingConfirmation };
 }
 
 export function paperUnitStats(records) {

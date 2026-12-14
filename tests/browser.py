@@ -277,7 +277,8 @@ def verify_paper(page, temp):
     template = json.loads((fixture_dir / "practice-templates.json").read_text())
     template["templates"][0]["runs"][0]["sections"][0]["questions"][0]["correctAnswers"] = ["架空の非表示正答"]
     # A second material in the same file proves the whole batch is committed together.
-    second = dict(template["templates"][0], id="another-fixture", title="架空の別教材")
+    second = dict(template["templates"][0], id="another-fixture", title="架空の別教材",
+                  source={"status":"unverified","description":"未確認の架空配点"})
     template["templates"].append(second)
     bad = temp / "bad-template.json"
     bad.write_text(json.dumps({**template,"templates":[*template["templates"],{}]}))
@@ -309,6 +310,11 @@ def verify_paper(page, temp):
     def result(text):
         expect(dialog.locator("#paper-score")).to_have_text(text)
 
+    def score_input(name,value,automatic):
+        control=dialog.locator(f'[name="{name}"]')
+        expect(control).to_have_value(value)
+        assert (control.get_attribute("data-auto-score") is not None) == automatic
+
     expect(dialog.get_by_label("教材・試験回",exact=True).locator('option[value="fictional-physics-2026:1"]')).to_contain_text("-未")
     select_run(1,picker_open=True)
     safe = dialog.inner_html()
@@ -329,32 +335,46 @@ def verify_paper(page, temp):
     assert state(page)["practices"][-1]["paper"]["scores"] == [0,None]
     page.locator('[data-action="practice"][data-id]').filter(has_text="編集").first.click()
     field(dialog,"section1",4)
-    result("集計 4点")
+    score_input("manual","4",True)
     submit(dialog)
 
     select_run(1)
     reveal()
     assert "架空の非表示正答" not in dialog.inner_html()
+    result("丸つけ確認前 · 仮得点 20点 · 失点 0点")
     error("0:0").check()
-    result("")
+    result("丸つけ確認前 · 仮得点 16点 · 失点 4点")
+    score_input("manual","",False)
     dialog.locator('[name="confirmed"]').check()
-    result("集計 16点 · 失点 4点")
+    result("失点 4点")
+    score_input("manual","16",True)
+    score_input("section0","6",True)
+    error("0:1").check()
+    score_input("manual","10",True)
+    score_input("section0","0",True)
+    error("0:1").uncheck()
+    score_input("manual","16",True)
     field(dialog,"manual",17)
     field(dialog,"section0",5)
-    field(dialog,"section1",10)
+    score_input("section1","10",True)
+    expect(dialog.locator("#section0-origin")).to_have_text("手入力 · 自動なら 6点")
+    error("0:1").check()
+    score_input("manual","17",False)
+    score_input("section0","5",False)
+    error("0:1").uncheck()
     result("大問の合計は 15点です。自己採点の総合点を保存します。")
     submit(dialog)
     row = state(page)["practices"][-1]
     assert row["score"] == 17
-    assert row["paper"]["scores"] == [5,10] and row["paper"]["missed"] == ["0:0"]
+    assert row["paper"]["scores"] == [5,None] and row["paper"]["missed"] == ["0:0"]
     assert "correctAnswers" not in json.dumps(row["paper"])
 
     select_run(2)
     reveal()
     error("1:0").check()
-    expect(dialog.get_by_text("誤答だけでは失点を確定できません。",exact=False)).to_be_visible()
+    expect(dialog.locator("#section1-origin")).to_have_text("配点から算出できません")
     dialog.locator('[name="confirmed"]').check()
-    result("")
+    result("得点が空欄の大問、または自己採点の総合点を入力できます。")
     submit(dialog)
     assert state(page)["practices"][-1]["score"] is None
 
@@ -369,7 +389,7 @@ def verify_paper(page, temp):
     assert "架空の選択単元D" not in dialog.inner_html()
     error("2:0").check()
     dialog.locator('[name="confirmed"]').check()
-    result("集計 30点 · 失点 10点")
+    result("失点 10点")
     dialog.locator('[name="choice"][value="4"]').uncheck()
     dialog.locator('[name="choice"][value="5"]').check()
     assert error("2:0").is_checked()
@@ -387,7 +407,8 @@ def verify_paper(page, temp):
     reveal()
     dialog.get_by_label("試行",exact=True).select_option("redo")
     dialog.locator('[name="confirmed"]').check()
-    result("集計 20点 · 失点 0点")
+    result("失点 0点")
+    score_input("manual","20",True)
     submit(dialog)
     expect(page.get_by_text("全問正解（丸つけ確認済み）",exact=False)).to_be_visible()
 
@@ -417,9 +438,57 @@ def verify_paper(page, temp):
     page.reload()
     go(page,"practice")
     select_run(1)
-    field(dialog,"manual",20)
+    reveal()
+    for key in ("0:0","0:1","1:0"):
+        error(key).check()
+    confirmed=dialog.locator('[name="confirmed"]')
+    confirmed.check()
+    score_input("manual","0",True)
+    confirmed.uncheck()
+    score_input("manual","",False)
+    confirmed.check()
+    field(dialog,"manual",1)
+    field(dialog,"manual","")
+    dialog.get_by_role("heading",level=2).click()
+    score_input("manual","0",True)
     submit(dialog)
-    assert state(page)["practices"][-1]["score"] == 20
+    row=state(page)["practices"][-1]
+    assert row["score"] == 0 and row["paper"]["manualScore"] is None
+    assert row["paper"]["scores"] == [None,None]
+    page.reload()
+    expect(page.get_by_role("heading",name="演習履歴")).to_be_visible()
+    page.locator(f'[data-action="practice"][data-id="{row["id"]}"]').click()
+    score_input("manual","0",True)
+    score_input("section0","0",True)
+    close(dialog)
+
+    select_run(3)
+    reveal()
+    for number in ("2","3","5"):
+        dialog.locator(f'[name="choice"][value="{number}"]').check()
+    error("4:0").check()
+    confirmed.check()
+    score_input("manual","",False)
+    score_input("section0","10",True)
+    score_input("section4","",False)
+    assert not dialog.locator('[name="section3"]').count()
+    field(dialog,"section4",0)
+    score_input("manual","30",True)
+    submit(dialog)
+    assert state(page)["practices"][-1]["score"] == 30
+
+    page.get_by_role("button",name="テンプレートから記録",exact=True).click()
+    dialog.get_by_label("教材・試験回",exact=True).select_option("another-fixture:1")
+    submit(dialog,"入力へ")
+    reveal()
+    error("0:0").check()
+    confirmed.check()
+    score_input("section0","",False)
+    score_input("manual","",False)
+    expect(dialog.locator("#paper-score")).to_contain_text("配点未確認")
+    field(dialog,"manual",0)
+    submit(dialog)
+    assert state(page)["practices"][-1]["paper"]["manualScore"] == 0
     page.context.set_offline(False)
 
 
@@ -638,9 +707,12 @@ def verify_adaptive(page):
         dialog.get_by_label("解答時の状況（任意）").select_option(aid)
         dialog.get_by_role("button",name="丸つけ後の詳細を表示").click()
         dialog.locator('[name="confirmed"]').check()
+        expect(dialog.locator('[name="manual"]')).to_have_value("20")
+        expect(dialog.locator('[name="manual"]')).to_have_attribute("data-auto-score","")
         field(dialog,"focusMinutes",70)
         submit(dialog)
-        assert state(page)["practices"][i]["aid"]==aid
+        row=state(page)["practices"][i]
+        assert row["aid"]==aid and row["score"]==20 and row["paper"]["manualScore"] is None
         assert state(page)["timer"] is None
         if not i:
             dialog.get_by_role("button",name="次の学習へ").click()

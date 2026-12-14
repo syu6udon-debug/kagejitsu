@@ -24,10 +24,12 @@ export function paperPicker(state,selected,query='',status='') {
 
 function scoreInput(label, name, value, max, attrs='') {
   const hint=name==='manual' ? 'paper-max' : name+'-max';
+  const origin=name+'-origin';
   return `<label class="score-field">${e(label)}<span class="score-control">
-    <input name="${e(name)}" type="number" value="${e(value)}" min="0" max="${max}" step="0.01" inputmode="decimal" aria-describedby="${hint}" ${attrs}>
+    <input name="${e(name)}" type="number" value="${e(value)}" min="0" max="${max}" step="0.01" inputmode="decimal"
+      placeholder="未入力" data-paper-score aria-describedby="${hint} ${origin}" ${attrs}>
     <small id="${hint}" class="score-limit">/ ${dec(max)}点</small>
-  </span></label>`;
+  </span><small id="${origin}" class="score-origin" hidden></small></label>`;
 }
 const marks = (label, name, value, checked) =>
   `<label class="check"><input type="checkbox" name="${name}" value="${e(value)}"${checked?' checked':''}><span>${e(label)}</span></label>`;
@@ -38,7 +40,7 @@ export function paperForm(template, paper, row, plan, entry, practiceDate) {
     select('試行','attempt',Object.entries(ATTEMPT),row?.attempt??plan?.auto?.run?.attempt??'first')) +
     (paper.choiceGroups ?? []).map((group,i) => `<fieldset class="paper-fields"><legend>選択問題 ${i+1}（${group.count}問を選択）</legend>
       <div class="actions">${group.sections.map(number=>marks('大問 '+number,'choice',number,paper.selected.includes(number))).join('')}</div></fieldset>`).join('') +
-    scoreInput('自己採点の総合得点','manual',paper.manualScore,1000000,'placeholder="未入力"') +
+    scoreInput('総合得点','manual',paper.manualScore,1000000) +
     '<output id="paper-score" class="muted paper-output" aria-live="polite"></output>' +
     '<div id="paper-details" tabindex="-1"></div>' +
     `<details class="paper-meta"><summary>正式名称・教材情報</summary>
@@ -51,9 +53,9 @@ export function paperForm(template, paper, row, plan, entry, practiceDate) {
 }
 
 export function paperDetails(template, paper, result, draft) {
-  const { indices, eligible } = result;
+  const { indices } = result;
   return `<div class="fields paper-breakdown">
-    <h3>大問別得点・誤答</h3><p><small>誤答、未解答、部分点の項目にチェックしてください。</small></p>
+    <h3>大問別得点・誤答</h3><p><small>誤答・未解答・部分点にチェックし、丸つけが済んだら下の「全問の丸つけ完了」を選んでください。</small></p>
     ${indices.map(i => {
       const section=paper.sections[i];
       const questions=errorOptions(section);
@@ -71,12 +73,14 @@ export function paperDetails(template, paper, result, draft) {
         </details>`:''}</fieldset>`;
     }).join('')}
     ${check('全問の丸つけ完了（チェックしていない登録項目は正解）','confirmed',draft.confirmed)}
-    ${eligible ? '' : '<p><small>誤答だけでは失点を確定できません。自己採点の得点を入力できます。</small></p>'}
     ${template.source ? `<details><summary>出典</summary><p><small>${e(template.source.description)}（${sourceStatus[template.source.status]}）</small></p></details>` : ''}
   </div>`;
 }
-export function readPaperForm(data, snapshot) {
+export function readPaperForm(form, snapshot) {
+  const data = new FormData(form);
   const value = name => {
+    // Automatic values are displayed in the inputs, but only typed marks are stored here.
+    if (form.elements[name]?.hasAttribute('data-auto-score')) return null;
     const raw = data.get(name);
     return raw === null || raw === '' ? null : Number(raw);
   };
@@ -88,6 +92,20 @@ export function readPaperForm(data, snapshot) {
     confirmed:data.has('confirmed'),
     manualScore:value('manual'),
   };
+}
+
+export function showPaperScore(field, automatic, caption, autoLabel='自動入力') {
+  const previouslyAutomatic=field.hasAttribute('data-auto-score');
+  if (previouslyAutomatic || (field.value==='' && !field.validity.badInput && document.activeElement!==field)) {
+    const value=automatic===null ? '' : String(automatic);
+    if (field.value!==value) field.value=value;
+    field.toggleAttribute('data-auto-score',automatic!==null);
+  }
+  const origin=field.closest('label').querySelector('.score-origin');
+  const text=field.hasAttribute('data-auto-score') ? autoLabel :
+    field.value!=='' ? (automatic!==null && Number(field.value)!==automatic ? '手入力 · 自動なら '+dec(automatic)+'点' : '手入力') : caption;
+  if (origin.textContent!==text) origin.textContent=text;
+  origin.hidden=!text;
 }
 export function referenceBody(state, refs) {
   if (!refs?.length) return '';

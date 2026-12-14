@@ -80,6 +80,37 @@ test('only selected sections contribute to maxima, scores and unit evidence',()=
   assert.throws(()=>validatePaper(paper(2,{selected:['2','3','4'],scores:[0,null,null,null,0]})),/選択しなかった/);
   assert.throws(()=>validatePaper(paper(2,{selected:['2','3','4'],missed:['4:0']})),/誤答番号/);
 });
+test('checkbox changes give a provisional result, then confirmed full and zero marks',()=>{
+  const snapshot=paper(0,{autoFill:true});
+  for (const [missed,sections,total] of [
+    [[],[10,10],20], [['0:0'],[6,10],16], [['0:0','0:1','1:0'],[0,0],0], [['0:1'],[4,10],14],
+  ]) {
+    const preview=paperResult({...snapshot,missed});
+    assert.deepEqual(preview.previewScores,sections);
+    assert.equal(preview.previewSubtotal,total);
+    assert.equal(preview.score,null);
+    const result=paperResult(validatePaper({...snapshot,missed,confirmed:true}));
+    assert.deepEqual(result.sectionScores,sections);
+    assert.equal(result.score,total);
+  }
+});
+test('a mixed allocation needs manual marks only for the affected selected sections',()=>{
+  const snapshot=paper(2,{selected:['2','3','5'],confirmed:true,missed:['2:0','4:0']});
+  const incomplete=paperResult({...snapshot,autoFill:true});
+  assert.deepEqual(incomplete.previewScores,[10,10,0,null,null]);
+  assert.deepEqual(incomplete.sectionScores,[10,10,0,null,null]);
+  assert.equal(incomplete.previewSubtotal,null);
+  assert.equal(incomplete.score,null);
+  const combined={...snapshot,scores:[null,9,null,null,0]};
+  assert.equal(paperResult(validatePaper(combined)).score,null);
+  const result=paperResult(validatePaper({...combined,autoFill:true}));
+  assert.deepEqual(result.sectionScores,[10,9,0,null,0]);
+  assert.equal(result.score,19);
+  assert.equal(result.useInferred,false);
+  assert.equal(paperResult({...combined,autoFill:true,manualScore:21}).score,21);
+  assert.equal(paperResult({...combined,autoFill:true,unverified:true}).score,null);
+  assert.deepEqual(paperResult({...combined,autoFill:true,unverified:true}).previewScores,[null,null,null,null,null]);
+});
 test('unit rates use complete answer evidence and separate first and repeat attempts',()=>{
   const rows = [
     { paper:paper(0,{missed:['0:0'],confirmed:true}), attempt:'first' },

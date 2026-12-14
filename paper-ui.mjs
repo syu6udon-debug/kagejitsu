@@ -1,27 +1,24 @@
+import { sectionDetails } from './section-ui.mjs';
 import { escape as e, today } from './core.mjs';
 import { errorOptions, errorKey, referenceSuggestions } from './paper.mjs';
-import { CURRICULUM } from './study-plan.mjs';
+import { examLabels, findExamOptions, officialTitle } from './exam-labels.mjs';
 import { aidField, btn, form, input, select, check, grid, dec, ATTEMPT, empty } from './ui.mjs';
 
 const sourceStatus = { verified:'確認済み', unverified:'未確認', fictional:'架空' };
 const condition = { allCorrect:'完全正答', unordered:'順不同', partial:'部分点', choice:'選択問題', other:'特殊配点', unknown:'条件未確認' };
-export const paperTitle = (template, round) => `${template.title} 第${round}回`;
-export function paperOptions(state, query = '') {
-  const reserved = new Set(state.settings.reservedRuns ?? []);
-  const recorded = new Set(state.practices.filter(r => r.paper).map(r => `${r.paper.templateId}:${r.paper.round}`));
-  return state.practiceTemplates.flatMap(t => t.runs.flatMap(r => {
-    const key = `${t.id}:${r.round}`;
-    const title = `${paperTitle(t,r.round)} · ${t.subject} · ${t.year} · ${CURRICULUM[t.curriculum ?? 'unknown']}`;
-    return title.normalize('NFKC').toLowerCase().includes(query.normalize('NFKC').toLowerCase().trim())
-      ? [[key, title + (recorded.has(key) ? ' · 記録あり' : ' · 未演習（記録なし）') + (reserved.has(key) ? ' · 直前用に確保' : '')]] : [];
-  }));
+export const paperTitle = officialTitle;
+export function paperOptions(state,query='',status='') {
+  return findExamOptions(examLabels(state),query,status)
+    .map(entry=>[entry.key,entry.label+(entry.reserved?' · 確保':'')]);
 }
-export function paperPicker(state, selected) {
-  const options = paperOptions(state);
-  const importer = btn('演習テンプレートJSONを読み込む', 'template-import');
-  return options.length
-    ? form('paper-open', input('教材・試験回を検索','paper-query','','search','autocomplete="off"') +
-      select('教材・試験回','run',options,selected??options[0][0],'required'), {submit:'入力へ',actions:btn('直前用の確保を切替','reserve-run')+importer})
+export function paperPicker(state,selected,query='',status='') {
+  const options=paperOptions(state,query,status);
+  const importer=btn('演習テンプレートJSONを読み込む','template-import');
+  return state.practiceTemplates.length
+    ? form('paper-open',grid(input('教材・試験回を検索','paper-query',query,'search','autocomplete="off"'),
+      select('演習状況','paper-status',[['','すべて'],['new','未演習'],['recorded','演習済']],status)) +
+      select('教材・試験回','run',options.length?options:[['','一致する試験回がありません']],selected??options[0]?.[0]??'','required'),
+      {submit:'入力へ',actions:btn('直前用の確保を切替','reserve-run')+importer})
     : empty('演習テンプレートを読み込むと、教材・試験回を選べます。') + `<div class="actions section">${importer}</div>`;
 }
 
@@ -29,8 +26,11 @@ const scoreInput = (label, name, value, max, attrs = '') =>
   input(label,name,value,'number',`min="0" max="${max}" step="0.01" inputmode="decimal" ${attrs}`);
 const marks = (label, name, value, checked) =>
   `<label class="check"><input type="checkbox" name="${name}" value="${e(value)}"${checked?' checked':''}>${e(label)}</label>`;
-export function paperForm(template, paper, row, plan) {
-  return form('paper', `<p class="muted">${e(template.subject)}${row?' · '+e(row.title):''}</p>${row?'<p><small>記録時の試験回の構成・配点で表示します。</small></p>':plan?'<p><small>この試験回の最新の登録内容で記録します。</small></p>':''}` +
+export function paperForm(template, paper, row, plan, entry) {
+  return form('paper', `<details><summary>正式名称・教材情報</summary>
+    <p>${e(row?.title??officialTitle(template,paper.round))}</p>
+    <p><small>${e([template.subject,template.publisher,template.year && '教材の登録年度 '+template.year,template.type,
+      ...(entry?.notes??[])].filter(Boolean).join(' · '))}</small></p></details>${row?'<p><small>記録時の試験回の構成・配点で表示します。</small></p>':plan?'<p><small>この試験回の最新の登録内容で記録します。</small></p>':''}` +
     grid(input('演習日','date',row?.date??today(),'date','required'),select('試行','attempt',Object.entries(ATTEMPT),row?.attempt??plan?.auto?.run?.attempt??'first')) +
     (paper.choiceGroups ?? []).map((group,i) => `<fieldset class="paper-fields"><legend>選択問題 ${i+1}（${group.count}問を選択）</legend>
       <div class="actions">${group.sections.map(number=>marks('大問 '+number,'choice',number,paper.selected.includes(number))).join('')}</div></fieldset>`).join('') +
@@ -74,18 +74,6 @@ export function readPaperForm(data, snapshot) {
     confirmed:data.has('confirmed'),
     manualScore:value('manual'),
   };
-}
-const rangeText = ({from,to}) => from===to ? String(from) : `${from}–${to}`;
-function sectionDetails(section) {
-  return [
-    section.unit,
-    section.pages && 'p. ' + rangeText(section.pages),
-    section.problems && '問題 ' + section.problems.map(p=>typeof p==='string'?p:rangeText(p)).join('、'),
-  ].filter(Boolean).join(' · ');
-}
-export function outlineBody(book) {
-  return book.outline.chapters.map(chapter=>`<section class="section"><h3>${e(chapter.title)}${chapter.pages ? ' · p. '+rangeText(chapter.pages):''}</h3>
-    ${chapter.sections.map(s=>`<div class="row"><div><strong>${e(s.title)}</strong><p><small>${e(sectionDetails(s))}</small></p></div></div>`).join('')}</section>`).join('');
 }
 export function referenceBody(state, refs) {
   if (!refs?.length) return '';

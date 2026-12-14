@@ -1,0 +1,30 @@
+{
+  "kind": "study-strategy",
+  "version": 1,
+  "priorities": [
+    {
+      "id": "example-physics-priority",
+      "subject": "物理",
+      "level": "high",
+      "start": "2026-12-16",
+      "end": "2026-12-19"
+    },
+    {
+      "id": "example-chemistry-reduction",
+      "subject": "化学",
+      "level": "low",
+      "start": "2026-12-17",
+      "end": "2026-12-18"
+    }
+  ],
+  "school": [
+    {
+      "id": "example-school-physics",
+      "subject": "物理",
+      "date": "2026-12-19",
+      "category": "予想問題集",
+      "templateId": "fictional-physics-2026",
+      "round": 2
+    }
+  ]
+}

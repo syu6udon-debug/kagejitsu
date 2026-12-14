@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { defaultState, validateState } from '../core.mjs';
 import { emptyStrategy, strategyForDate, validateStrategy } from '../strategy.mjs';
 import { proposalsForDay, studyPlan } from '../study-plan.mjs';
@@ -122,4 +123,16 @@ test('standalone strategy JSON rejects unsafe shapes, invalid periods and overla
   assert.throws(()=>validateStrategy({...strategy,priorities:[...strategy.priorities,
     {id:'two',subject:'物理',level:'high',start:date}]}),/重複/);
   assert.deepEqual(s,original);
+});
+
+test('the published fictional import example validates and references a bundled prediction round',()=>{
+  const read=name=>JSON.parse(readFileSync(new URL('../templates/'+name,import.meta.url),'utf8'));
+  const strategy=validateStrategy(read('study-strategy.example.json'));
+  const {templates}=read('practice-templates.json');
+  const [event]=strategy.school;
+  const template=templates.find(row=>row.id===event.templateId);
+  assert.equal(template?.subject,event.subject);
+  assert.equal(template?.type,event.category);
+  assert(template.runs.some(row=>row.round===event.round));
+  assert(strategyForDate({strategy},event.date).held(template.id,event.round,event.subject));
 });

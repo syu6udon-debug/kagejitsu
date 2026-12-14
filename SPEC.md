@@ -145,23 +145,7 @@
 
 ### 学習戦略JSON v1
 
-全体は `kind: "study-strategy"`、`version: 1`、`priorities`、`school` を持つ。2つの配列は空でもよく、各500件まで。各行の `id` は配列内で一意の半角英数字、ピリオド、ハイフン、アンダースコア（80文字まで、先頭は半角英数字）。`subject` はアプリで使う科目名と一致させる。日付の書式は `YYYY-MM-DD`。
-
-- `priorities` は科目・`level`（最優先 `highest`、優先 `high`、通常 `normal`、抑制 `low`）、任意の `start`・`end` を持つ。
-- `school` は科目・実施日 `date`・教材区分 `category` を持つ。教材区分は演習画面の区分と同じ。予想問題集に限定して、任意の `templateId` と、対応する任意の整数 `round`（1〜999）を追加できる。回番号を省略すると教材全体を対象にする。一致する教材が端末に未登録なら、登録後に自動選定除外を適用する。
-
-```json
-{
-  "kind": "study-strategy",
-  "version": 1,
-  "priorities": [
-    {"id": "sample-priority", "subject": "物理", "level": "high", "start": "2026-12-12", "end": "2026-12-18"}
-  ],
-  "school": [
-    {"id": "sample-school", "subject": "化学", "date": "2026-12-16", "category": "予想問題集", "templateId": "fictional-chemistry", "round": 2}
-  ]
-}
-```
+フィールドの定義、入力制約、インポート手順は専用仕様書を参照してください。 [正式仕様](templates/STUDY-STRATEGY.md) · [架空のインポート用サンプル](templates/study-strategy.example.json)
 
 ## 今後の範囲
 

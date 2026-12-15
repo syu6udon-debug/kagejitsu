@@ -213,7 +213,7 @@ def verify_update(page, site, previous, url):
     assert "release-unrelated" in caches
     old_shell = {key for key in old_caches if key.startswith("kagejitsu-shell:")}
     assert len(old_shell)==1 and old_caches - caches == old_shell
-    assert caches - old_caches == {"kagejitsu-shell:v1.7.0"}
+    assert caches - old_caches == {"kagejitsu-shell:v1.7.3"}
     assert len(caches - old_caches) == 1
     page.get_by_role("button", name="編集", exact=True).click()
     expect(dialog.locator('[name="missed"][value="0:0"]')).to_be_checked()
@@ -236,7 +236,7 @@ def verify_update(page, site, previous, url):
         page.clock.set_fixed_time("2026-12-12T12:00:00Z")
         page.reload()
         expect(page.locator("#next-action")).not_to_contain_text("本日の計画完了")
-    print(f"PASS service-worker update: {previous} to v1.7.0, byte-identical storage until write, old v3 records preserved")
+    print(f"PASS service-worker update: {previous} to v1.7.3, byte-identical storage until write, old v3 records preserved")
 
 
 
@@ -457,7 +457,7 @@ def verify_large(page, browser, device, url, temp):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--previous", default="febe454", help="v1.6.0 Git revision for the service-worker check")
+    parser.add_argument("--previous", default="97b1ea0", help="v1.7.0 Git revision for the service-worker check")
     parser.add_argument("--upgrade-only",action="store_true",help="Only check the upgrade and existing data")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory, sync_playwright() as playwright:

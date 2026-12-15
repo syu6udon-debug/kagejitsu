@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { defaultState, validateState, conversion, unitStats } from '../core.mjs';
-import { importBatch, mergeTemplate, paperSnapshot, paperResult, validatePaper, paperUnitStats, selectedErrors, referenceSuggestions } from '../paper.mjs';
+import { importBatch, mergeTemplate, paperSnapshot, paperResult, validatePaper, paperUnitStats, selectedErrors, referenceSuggestions, UNIT_SCORING_VERSION } from '../paper.mjs';
 
 const fixture = kind => JSON.parse(readFileSync(new URL(`../templates/${kind}.json`,import.meta.url)));
 const [template] = importBatch(fixture('practice-templates'),'practice-templates');
@@ -79,6 +79,180 @@ test('only selected sections contribute to maxima, scores and unit evidence',()=
   assert.throws(()=>validatePaper(paper(2,{selected:['2','2','3']})),/指定された数/);
   assert.throws(()=>validatePaper(paper(2,{selected:['2','3','4'],scores:[0,null,null,null,0]})),/選択しなかった/);
   assert.throws(()=>validatePaper(paper(2,{selected:['2','3','4'],missed:['4:0']})),/誤答番号/);
+});
+test('checkbox changes give a provisional result, then confirmed full and zero marks',()=>{
+  const snapshot=paper(0,{autoFill:true});
+  for (const [missed,sections,total] of [
+    [[],[10,10],20], [['0:0'],[6,10],16], [['0:0','0:1','1:0'],[0,0],0], [['0:1'],[4,10],14],
+  ]) {
+    const preview=paperResult({...snapshot,missed});
+    assert.deepEqual(preview.previewScores,sections);
+    assert.equal(preview.previewSubtotal,total);
+    assert.equal(preview.score,null);
+    const result=paperResult(validatePaper({...snapshot,missed,confirmed:true}));
+    assert.deepEqual(result.sectionScores,sections);
+    assert.equal(result.score,total);
+  }
+});
+test('a mixed allocation needs manual marks only for the affected selected sections',()=>{
+  const snapshot=paper(2,{selected:['2','3','5'],confirmed:true,missed:['2:0','4:0']});
+  const incomplete=paperResult({...snapshot,autoFill:true});
+  assert.deepEqual(incomplete.previewScores,[10,10,0,null,null]);
+  assert.deepEqual(incomplete.sectionScores,[10,10,0,null,null]);
+  assert.equal(incomplete.previewSubtotal,null);
+  assert.equal(incomplete.score,null);
+  const combined={...snapshot,scores:[null,9,null,null,0]};
+  assert.equal(paperResult(validatePaper(combined)).score,null);
+  const result=paperResult(validatePaper({...combined,autoFill:true}));
+  assert.deepEqual(result.sectionScores,[10,9,0,null,0]);
+  assert.equal(result.score,19);
+  assert.equal(result.useInferred,false);
+  assert.equal(paperResult({...combined,autoFill:true,manualScore:21}).score,21);
+  assert.equal(paperResult({...combined,autoFill:true,unverified:true}).score,null);
+  assert.deepEqual(paperResult({...combined,autoFill:true,unverified:true}).previewScores,[null,null,null,null,null]);
+});
+const allocationQuestions=[
+  {number:'1',answerNumbers:['1'],points:2,unit:'架空固定',grading:{kind:'fixed'}},
+  {number:'2',answerNumbers:['2','3'],points:3,unit:'架空完全',grading:{kind:'allCorrect'}},
+  {number:'3',answerNumbers:['4','5'],points:3,unit:'架空順不同',grading:{kind:'unordered'}},
+  {number:'4',answerNumbers:['6','7'],points:4,unit:'架空部分',grading:{kind:'partial'}},
+];
+test('unknown aggregation keeps registered unit scores separate and requires scope confirmation',()=>{
+  const snapshot=paper(0,{additive:false,sections:[{number:'1',points:12,questions:allocationQuestions}],
+    scores:[null],missed:['0:1','0:2'],unitScoring:{marks:{'0:3':2}}});
+  const preview=paperResult(validatePaper(snapshot));
+  assert.deepEqual(preview.allocations[0].units.map(unit=>unit.score),[2,0,0,2]);
+  assert.equal(preview.previewScores[0],4);
+  assert.equal(preview.score,null);
+  assert.equal(paperResult({...snapshot,confirmed:true}).sectionScores[0],null);
+  const oneScope={...snapshot,confirmed:true,unitScoring:{...snapshot.unitScoring,sections:['0']}};
+  assert.equal(paperResult(validatePaper(oneScope)).sectionScores[0],4);
+  assert.equal(paperResult(oneScope).score,null);
+  const complete={...oneScope,unitScoring:{...oneScope.unitScoring,total:true}};
+  assert.equal(paperResult(validatePaper(complete)).score,4);
+  assert.deepEqual(selectedErrors(complete).map(row=>row.key),['0:1','0:2','0:3']);
+  const byUnit=paperUnitStats([{paper:complete,subject:'物理',attempt:'first'}]);
+  assert.equal(byUnit.find(row=>row.unit==='架空完全').loss,3);
+  assert.equal(byUnit.find(row=>row.unit==='架空部分').loss,2);
+  const override={...complete,unitScoring:{...complete.unitScoring,marks:{'0:1':3,'0:3':0}}};
+  assert.equal(paperResult(validatePaper(override)).score,5);
+  assert.deepEqual(selectedErrors(override).map(row=>row.key),['0:2','0:3']);
+});
+test('verified scope does not legalize missing or overlapping allocations or override a known total adjustment',()=>{
+  const section={number:'1',points:12,additive:true,questions:allocationQuestions};
+  const snapshot=paper(0,{additive:false,totalAdditive:false,confirmed:true,scores:[null],sections:[section],
+    unitScoring:{marks:{'0:3':0}}});
+  assert.equal(paperResult(validatePaper(snapshot)).sectionScores[0],8);
+  assert.equal(paperResult(snapshot).score,null);
+  assert.throws(()=>validatePaper({...snapshot,unitScoring:{total:true}}));
+  assert.equal(paperResult(validatePaper({...snapshot,totalAdditive:true})).score,8);
+  assert.equal(paperResult({...snapshot,unverified:true,unitScoring:{}}).previewScores[0],null);
+  for (const questions of [
+    allocationQuestions.map((q,j)=>j===0?{...q,answerNumbers:['2']}:q),
+    allocationQuestions.map((q,j)=>j===0?{...q,points:undefined}:q),
+  ]) {
+    const incomplete={...snapshot,sections:[{...section,questions}]};
+    assert.equal(paperResult(validatePaper(incomplete)).sectionScores[0],null);
+    assert.throws(()=>validatePaper({...incomplete,unitScoring:{marks:{'0:0':1}}}));
+  }
+  const notSelected=paper(2,{selected:['2','3','4'],unitScoring:{marks:{'4:0':0}}});
+  assert.throws(()=>validatePaper(notSelected),/配点を確認/);
+});
+test('an incomplete points map can use a verified remainder without inventing per-unit points',()=>{
+  const questions=allocationQuestions.map((q,j)=>j===3?{...q,points:undefined}:q);
+  const snapshot=paper(0,{additive:false,totalAdditive:true,confirmed:true,scores:[null],missed:['0:1','0:3'],
+    sections:[{number:'1',points:12,questions}],unitScoring:{sections:['0']}});
+  const missing=paperResult(validatePaper(snapshot));
+  assert.equal(missing.allocations[0].remainingMax,4);
+  assert.equal(missing.score,null);
+  const complete={...snapshot,unitScoring:{...snapshot.unitScoring,remainders:{0:0}}};
+  assert.equal(paperResult(validatePaper(complete)).score,5);
+  assert.equal(paperUnitStats([{paper:complete,subject:'物理',attempt:'first'}])
+    .find(row=>row.unit==='架空部分').lossCount,0);
+  assert.throws(()=>validatePaper({...complete,unitScoring:{remainders:{0:5}}}));
+});
+test('unit scoring combines checkbox results and manual points without blocking other selected sections',()=>{
+  const questions=[
+    ...allocationQuestions.map(q=>q.grading.kind==='unordered' ?
+      {...q,grading:{...q.grading,allOrNothing:true}} : q),
+    {number:'5',points:4,unit:'架空順不同の部分点',grading:{kind:'unordered'}},
+    {number:'6',points:2,unit:'架空の条件付き',grading:{kind:'other'}},
+    {number:'7',points:1,unit:'架空の条件不明',grading:{kind:'unknown'}},
+  ];
+  const snapshot=paper(0,{additive:true,sections:[{number:'1',points:19,questions},
+    {number:'2',points:10,questions:[{...allocationQuestions[0],points:10,unit:'選択済み'}]},
+    {number:'3',points:15,questions:[{...allocationQuestions[0],points:15,unit:'選択外'}]}],
+    choiceGroups:[{count:1,sections:['2','3']}], selected:['2'], scores:[null,null,null],
+    missed:['0:0','0:1','0:2','1:0'], unitScoring:{version:UNIT_SCORING_VERSION,marks:{'0:3':2.5,'0:5':0}}});
+  assert.equal(paperResult(validatePaper(snapshot)).score,null);
+  const incomplete={...snapshot,confirmed:true};
+  const partial=paperResult(validatePaper(incomplete));
+  assert.equal(partial.max,29);
+  assert.deepEqual(partial.sectionScores,[null,0,null]);
+  assert.equal(partial.score,null);
+  const lossFor=(record,unit)=>paperUnitStats([{paper:record,subject:'物理',attempt:'first'}]).find(row=>row.unit===unit)?.loss;
+  assert.equal(lossFor(incomplete,'架空固定'),2);
+  assert.equal(lossFor(incomplete,'架空完全'),3);
+  assert.equal(lossFor(incomplete,'架空順不同'),3);
+  assert.equal(lossFor(incomplete,'架空部分'),1.5);
+  assert.equal(lossFor(incomplete,'架空順不同の部分点'),undefined);
+  assert.equal(lossFor(incomplete,'選択済み'),10);
+  assert.equal(lossFor(incomplete,'選択外'),undefined);
+  const plausible={...incomplete,scores:[3,null,null]};
+  assert.equal(paperResult(validatePaper(plausible)).score,3);
+  assert.equal(lossFor(plausible,'架空固定'),2);
+  const impossible={...incomplete,scores:[8,null,null]};
+  assert.deepEqual(paperResult(validatePaper(impossible)).sectionConflicts,[0]);
+  assert.equal(lossFor(impossible,'架空固定'),0);
+  const filled={...incomplete,unitScoring:{...incomplete.unitScoring,
+    marks:{...incomplete.unitScoring.marks,'0:4':1,'0:6':1}}};
+  assert.equal(paperResult(validatePaper(filled)).score,4.5);
+  assert.equal(lossFor(filled,'架空順不同の部分点'),3);
+
+  const corrected={...filled,scores:[null,2,null],unitScoring:{
+    ...filled.unitScoring,marks:{...filled.unitScoring.marks,'0:1':1}}};
+  const result=paperResult(validatePaper(corrected));
+  assert.deepEqual(result.sectionConflicts,[1]);
+  assert.equal(result.allocations[0].units[1].conflictingMark,true);
+  assert.deepEqual(result.sectionScores,[5.5,2,null]);
+  assert.equal(lossFor(corrected,'架空完全'),2);
+  assert.equal(lossFor(corrected,'選択済み'),0);
+  assert.equal(paperUnitStats([{paper:corrected,subject:'物理',attempt:'first'}])
+    .find(row=>row.unit==='選択済み').lossCount,0);
+  assert.equal(paperResult({...corrected,manualScore:9}).totalConflict,true);
+  assert.equal(paperResult({...corrected,manualScore:9}).score,9);
+  assert.equal(paperResult({...corrected,totalAdditive:false,manualScore:9}).totalConflict,false);
+  assert.equal(paperResult({...corrected,totalAdditive:false}).score,null);
+});
+test('unordered scoring from an older snapshot stays unchanged across serialization',()=>{
+  const earlier=paper(0,{sections:[{number:'1',points:3,questions:[allocationQuestions[2]]}],
+    scores:[null],confirmed:true,missed:['0:0'],unitScoring:{}});
+  const raw=JSON.stringify(earlier);
+  assert.equal(paperResult(validatePaper(JSON.parse(raw))).score,0);
+  assert.equal(JSON.stringify(earlier),raw);
+  const current={...earlier,unitScoring:{version:UNIT_SCORING_VERSION}};
+  assert.equal(paperResult(validatePaper(current)).score,null);
+  assert.equal(paperResult(validatePaper({...current,unitScoring:{...current.unitScoring,marks:{'0:0':0}}})).score,0);
+});
+test('75 fictional papers with 2,727 units import without changing conservative round flags',()=>{
+  const templates=Array.from({length:75},(_,i)=>({
+    ...template,id:'fictional-scoring-'+i,runs:[{round:1,additive:false,totalAdditive:true,sections:[{
+      number:'1',additive:true,points:i<27?37:36,questions:Array.from({length:i<27?37:36},(_,j)=>({
+        number:String(j+1),answerNumbers:[String(j*2+1),String(j*2+2)],points:1,
+        grading:{kind:['allCorrect','unordered','partial'][j%3]},
+      })),
+    }]}],
+  }));
+  const imported=importBatch({kind:'practice-templates',version:1,templates},'practice-templates');
+  assert.equal(imported.reduce((n,t)=>n+t.runs[0].sections[0].questions.length,0),2727);
+  for (const item of imported) {
+    const snapshot=paperSnapshot(item,item.runs[0]);
+    const marks=Object.fromEntries(snapshot.sections[0].questions.flatMap((q,j)=>q.grading.kind==='partial'?[[`0:${j}`,0.5]]:[]));
+    const score=paperResult(validatePaper({...snapshot,selected:[],scores:[null],confirmed:true,
+      manualScore:null,missed:['0:0'],unitScoring:{marks}})).score;
+    assert.equal(snapshot.additive,false);
+    assert.equal(score,snapshot.sections[0].points-1-Object.keys(marks).length/2);
+  }
 });
 test('unit rates use complete answer evidence and separate first and repeat attempts',()=>{
   const rows = [

@@ -29,10 +29,11 @@ export function chrome(page, state, storageOK) {
 function practiceRow(row, labels, actions = false) {
   let detail = '';
   if (actions) {
-    const missed = row.paper ? selectedErrors(row.paper).slice(0,5).map(item=>item.number).join('、') :
+    const errors = row.paper ? selectedErrors(row.paper) : [];
+    const missed = row.paper ? errors.slice(0,5).map(item=>item.number).join('、') :
       row.wrong || row.details.filter(d=>d.score<d.max).map(d=>d.number).join('、');
     if (missed) detail = '誤答・部分点 ' + missed +
-      (row.paper?.missed.length > 5 ? ` ほか ${row.paper.missed.length-5} 問` : '');
+      (errors.length > 5 ? ` ほか ${errors.length-5} 問` : '');
     else if (row.paper) {
       const result=paperResult(row.paper);
       detail = row.paper.confirmed && !result.conflictingConfirmation

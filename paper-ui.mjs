@@ -24,13 +24,15 @@ export function paperPicker(state,selected,query='',status='') {
 
 function scoreInput(label, name, value, max, attrs='') {
   const hint=name==='manual' ? 'paper-max' : name+'-max';
+  const origin=name+'-origin';
   return `<label class="score-field">${e(label)}<span class="score-control">
-    <input name="${e(name)}" type="number" value="${e(value)}" min="0" max="${max}" step="0.01" inputmode="decimal" aria-describedby="${hint}" ${attrs}>
+    <input name="${e(name)}" type="number" value="${e(value)}" min="0" max="${max}" step="0.01" inputmode="decimal"
+      placeholder="未入力" data-paper-score aria-describedby="${hint} ${origin}" ${attrs}>
     <small id="${hint}" class="score-limit">/ ${dec(max)}点</small>
-  </span></label>`;
+  </span><small id="${origin}" class="score-origin" hidden></small></label>`;
 }
-const marks = (label, name, value, checked) =>
-  `<label class="check"><input type="checkbox" name="${name}" value="${e(value)}"${checked?' checked':''}><span>${e(label)}</span></label>`;
+const marks = (label, name, value, checked, detail='') =>
+  `<label class="check"><input type="checkbox" name="${name}" value="${e(value)}"${checked?' checked':''}><span>${e(label)}${detail}</span></label>`;
 
 export function paperForm(template, paper, row, plan, entry, practiceDate) {
   return form('paper', grid(
@@ -38,7 +40,7 @@ export function paperForm(template, paper, row, plan, entry, practiceDate) {
     select('試行','attempt',Object.entries(ATTEMPT),row?.attempt??plan?.auto?.run?.attempt??'first')) +
     (paper.choiceGroups ?? []).map((group,i) => `<fieldset class="paper-fields"><legend>選択問題 ${i+1}（${group.count}問を選択）</legend>
       <div class="actions">${group.sections.map(number=>marks('大問 '+number,'choice',number,paper.selected.includes(number))).join('')}</div></fieldset>`).join('') +
-    scoreInput('自己採点の総合得点','manual',paper.manualScore,1000000,'placeholder="未入力"') +
+    scoreInput('総合得点','manual',paper.manualScore,1000000) +
     '<output id="paper-score" class="muted paper-output" aria-live="polite"></output>' +
     '<div id="paper-details" tabindex="-1"></div>' +
     `<details class="paper-meta"><summary>正式名称・教材情報</summary>
@@ -51,35 +53,68 @@ export function paperForm(template, paper, row, plan, entry, practiceDate) {
 }
 
 export function paperDetails(template, paper, result, draft) {
-  const { indices, eligible } = result;
+  const { indices } = result;
+  const guide=paper.unitScoring
+    ? '「単位全体で0点」の項目は、0点ならチェックします。部分点や条件付き採点は得点を入力してください。'
+    : '誤答・未解答・部分点にチェックしてください。';
   return `<div class="fields paper-breakdown">
-    <h3>大問別得点・誤答</h3><p><small>誤答、未解答、部分点の項目にチェックしてください。</small></p>
+    <h3>大問別得点・誤答</h3><p><small>${guide}</small></p>
     ${indices.map(i => {
       const section=paper.sections[i];
       const questions=errorOptions(section);
       const notes=questions.filter(question=>question.unit || question.grading);
+      const allocation=result.allocations[i];
+      const corrections=[];
       return `<fieldset class="paper-fields paper-section"><legend>大問 ${e(section.number)}</legend>
         ${scoreInput(`大問 ${section.number} の得点`,'section'+i,draft.scores[i],section.points,'data-section-score="'+i+'"')}
+        ${allocation?.needsConfirmation ? marks(allocation.remainingMax===null ?
+          '採点表で、この大問は採点単位の単純合計と確認した' :
+          '採点表で、登録済みと配点未登録の合計がこの大問の得点と確認した',
+          'section-sum',i,draft.sectionSums.has(String(i))) : ''}
         <div class="paper-questions">${questions.map((q,j)=>{
           const key=errorKey(i,j);
           const caption=q.number ? ['小問 '+q.number,q.answerNumbers?.length && '解答番号 '+q.answerNumbers.join('・')].filter(Boolean).join(' · ') : '大問全体（誤答あり）';
+          const unit=allocation?.units[j];
+          if (unit) {
+            const unitInput=unit.mode==='manual' || unit.mode==='binary' ?
+              scoreInput('小問 '+q.number+' の得点','unit-'+key,draft.unitMarks[key],q.points,'data-unit-score="'+key+'"') : '';
+            if (unit.mode==='binary') {
+              corrections.push(unitInput);
+              return marks(caption+' · 単位全体で0点','missed',key,draft.missed.has(key),
+                `<br><small data-unit-result="${j}"></small>`);
+            }
+            const status=unit.mode==='overlap' ? '解答欄の重複あり' : q.points===undefined ? '配点未登録' : '配点未確認';
+            return `<div>${marks(caption,'missed',key,draft.missed.has(key))}
+              ${unitInput || '<small>'+status+(q.points===undefined ? '' : ' · 登録配点 '+dec(q.points)+'点')+'</small>'}</div>`;
+          }
           return marks(caption,'missed',key,draft.missed.has(key));
         }).join('')}</div>
+        ${corrections.length ? `<details>
+          <summary>固定配点・一括採点の点を修正</summary><div class="fields">${corrections.join('')}</div>
+        </details>` : ''}
+        ${allocation && allocation.remainingMax!==null ?
+          scoreInput('配点未登録の範囲の合計得点','remainder-'+i,draft.remainders[i],allocation.remainingMax,'data-remainder-score="'+i+'"') : ''}
         ${section.field || notes.length ? `<details><summary>単元・配点条件</summary>
           ${section.field?`<p><small>${e(section.field)}</small></p>`:''}
           ${notes.map(q=>`<p><small>${e([q.number && '小問 '+q.number,q.unit,condition[q.grading?.kind],q.grading?.note].filter(Boolean).join(' · '))}</small></p>`).join('')}
         </details>`:''}</fieldset>`;
     }).join('')}
-    ${check('全問の丸つけ完了（チェックしていない登録項目は正解）','confirmed',draft.confirmed)}
-    ${eligible ? '' : '<p><small>誤答だけでは失点を確定できません。自己採点の得点を入力できます。</small></p>'}
+    ${result.needsTotalConfirmation ? check('採点表で、大問の単純合計が総合点と確認した','total-sum',draft.totalSum) : ''}
+    ${check(paper.unitScoring?'全問の丸つけ完了（未チェックの固定配点・一括採点は満点）':
+      '全問の丸つけ完了（チェックしていない登録項目は正解）','confirmed',draft.confirmed)}
     ${template.source ? `<details><summary>出典</summary><p><small>${e(template.source.description)}（${sourceStatus[template.source.status]}）</small></p></details>` : ''}
   </div>`;
 }
-export function readPaperForm(data, snapshot) {
+export function readPaperForm(form, snapshot) {
+  const data = new FormData(form);
   const value = name => {
+    // Automatic values are displayed in the inputs, but only typed marks are stored here.
+    if (form.elements[name]?.hasAttribute('data-auto-score')) return null;
     const raw = data.get(name);
     return raw === null || raw === '' ? null : Number(raw);
   };
+  const marksFrom = attr => Object.fromEntries(Array.from(form.querySelectorAll('[data-'+attr+']'),field=>[field.getAttribute('data-'+attr),value(field.name)])
+    .filter(([,score])=>score!==null));
   return {
     ...snapshot,
     selected:data.getAll('choice'),
@@ -87,7 +122,30 @@ export function readPaperForm(data, snapshot) {
     missed:data.getAll('missed'),
     confirmed:data.has('confirmed'),
     manualScore:value('manual'),
+    ...(snapshot.unitScoring && {unitScoring:{
+      ...(snapshot.unitScoring.version!==undefined && {version:snapshot.unitScoring.version}),
+      marks:marksFrom('unit-score'),
+      remainders:marksFrom('remainder-score'),
+      sections:data.getAll('section-sum'),
+      ...(data.has('total-sum') && {total:true}),
+    }}),
   };
+}
+
+export function showPaperScore(field, automatic, caption, autoLabel='自動入力') {
+  const previouslyAutomatic=field.hasAttribute('data-auto-score');
+  if (previouslyAutomatic || (field.value==='' && !field.validity.badInput && document.activeElement!==field)) {
+    const value=automatic===null ? '' : String(automatic);
+    if (field.value!==value) field.value=value;
+    field.toggleAttribute('data-auto-score',automatic!==null);
+  }
+  const origin=field.closest('label').querySelector('.score-origin');
+  const conflict=field.value!=='' && automatic!==null && Number(field.value)!==automatic;
+  const text=field.hasAttribute('data-auto-score') ? autoLabel :
+    field.value!=='' ? (conflict ? '手入力を採用 · 計算値 '+dec(automatic)+'点と不一致' : '手入力') : caption;
+  origin.classList.toggle('bad',conflict);
+  if (origin.textContent!==text) origin.textContent=text;
+  origin.hidden=!text;
 }
 export function referenceBody(state, refs) {
   if (!refs?.length) return '';

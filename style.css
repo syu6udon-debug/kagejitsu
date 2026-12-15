@@ -188,28 +188,40 @@ dialog[data-keyboard] .dialog-head, dialog[data-keyboard] form[data-form="paper"
 .dialog-status:not(:empty) { padding:8px 16px; background:var(--active); color:var(--text); font-size:.83rem }
 .paper-fields { min-inline-size:0; margin:0; padding:9px 12px; border:1px solid var(--line); border-radius:8px }
 .paper-fields legend { padding-inline:5px; font-weight:700 }
-.paper-section { padding-block:6px }
+.paper-breakdown { gap:8px }
+.paper-section { padding-block:2px }
 .paper-section details { margin:0 }
 .paper-questions { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr)); gap:0 14px }
-.paper-questions .check { font-weight:600 }
+.paper-question { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:4px; min-width:0; border-bottom:1px solid var(--line) }
+.paper-question .check { gap:7px; font-weight:600 }
+.paper-question .check small { font-weight:400 }
+.paper-unit-mark { padding:4px 5px; min-width:44px; line-height:1.25; text-align:end; font-variant-numeric:tabular-nums }
+.paper-unit-mark small:not([hidden]) { display:block }
+.paper-section-edit summary small { margin-inline-start:6px; font-variant-numeric:tabular-nums }
 .score-control { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:10px; align-items:center }
 .score-control .score-limit { font-size:.9rem; white-space:nowrap; font-variant-numeric:tabular-nums }
 .score-field input::placeholder { color:var(--muted); opacity:1 }
 .paper-output:empty { display:none }
 .paper-output { font-size:.9rem; font-weight:650; white-space:normal }
 .paper-meta { border-top:1px solid var(--line); margin-top:0 }
-.paper-review { border-top:1px solid var(--line); padding-block-start:12px }
+.paper-review { border-top:1px solid var(--line); padding-block-start:8px; gap:8px }
+.paper-review details { margin:0 }
+#paper-review-note:empty { display:none }
 .paper-review-mark { display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-variant-numeric:tabular-nums }
-.paper-review-mark strong { font-size:1.3rem }
+.paper-review-mark strong { font-size:1.15rem }
+.paper-review-metrics { font-size:.8rem; color:var(--muted) }
 .paper-review small:not([hidden]) { display:block }
 .paper-review-sections { list-style:none; padding:0; margin:0 }
 .paper-review-sections li { display:flex; align-items:center; justify-content:space-between; gap:8px; border-bottom:1px solid var(--line) }
 .paper-review-sections li + li { margin-top:2px }
 .paper-review-sections .btn { flex:none }
 form[data-form="paper"] > .actions {
-  position:sticky; bottom:0; z-index:1; border-top:1px solid var(--line);
+  position:sticky; bottom:0; z-index:1; border-top:1px solid var(--line); display:grid;
+  grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px;
   margin-top:0; padding:8px 0; background:var(--surface);
 }
+form[data-form="paper"] > .actions > .primary { grid-column:2; grid-row:1 }
+#paper-review-total { grid-column:1; grid-row:1 }
 .focus-card { border-left:4px solid var(--accent); display:grid; gap:7px; padding:15px 16px }
 .focus-card h2 { font-size:clamp(1.1rem,4.6vw,1.65rem); overflow-wrap:anywhere }
 .focus-card .btn { justify-self:start }

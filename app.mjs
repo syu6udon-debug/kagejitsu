@@ -318,17 +318,24 @@ function updatePaper(target) {
         '仮得点 '+dec(preview)+'点 · 失点 '+dec(maximum-preview)+'点' :
         preview===null ? (allocation?.canSum ? '未入力の採点単位があります' : '配点から算出できません') : '';
       showPaperScore(field,calculated,hint,calculated===null ? undefined : '自動入力 · 失点 '+dec(maximum-calculated)+'点');
-      for (const label of field.closest('fieldset').querySelectorAll('[data-unit-result]')) {
+      const section=field.closest('fieldset');
+      const sectionStatus=section.querySelector('[data-section-result]');
+      const sectionCaption=row.conflict ? '不一致' : row.score!==undefined ? dec(row.score)+' / '+dec(maximum)+'点' :
+        paper.confirmed?'要確認':'未確定';
+      sectionStatus.textContent=sectionCaption;
+      sectionStatus.classList.toggle('bad',row.conflict || (paper.confirmed && row.score===undefined));
+      for (const label of section.querySelectorAll('[data-unit-result]')) {
         const j=Number(label.dataset.unitResult);
         const unit=allocation.units[j];
         const max=paper.sections[i].questions[j].points;
         const caption=unit.conflictingMark ?
-          '手入力 '+dec(unit.score)+'点を採用 · チェックからの計算値 '+dec(unit.checkedScore)+'点と不一致' :
-          unit.score===null ? '参考 '+dec(paperUnitPreview(unit,missed))+' / '+dec(max)+'点（得点は未入力）' :
-          (unit.mark!==null?'手入力 ':paper.confirmed?'':'仮 ')+dec(unit.score)+' / '+dec(max)+'点';
+          '手入力 '+dec(unit.score)+'点 · 計算 '+dec(unit.checkedScore)+'点と不一致' :
+          (unit.mark!==null?'手入力 ':!paper.confirmed || unit.score===null?'仮 ':'')+
+          dec(paperUnitPreview(unit,missed))+' / '+dec(max)+'点';
         unitConflict ||= unit.conflictingMark;
         label.classList.toggle('bad',unit.conflictingMark);
         if (label.textContent!==caption) label.textContent=caption;
+        label.nextElementSibling.hidden=unit.mode!=='manual' || unit.mark!==null;
       }
     }
     for (const field of target.querySelectorAll('[data-unit-score],[data-remainder-score]')) showPaperScore(field,null,'');
@@ -353,6 +360,16 @@ function updatePaper(target) {
   output.classList.toggle('bad',warning);
   if (output.value !== message) output.value = message;
   renderPaperReview(target,review,paperDraft.expanded,paper.unverified);
+}
+function revealPaperScore(field) {
+  const details=field.closest('.paper-section-edit');
+  if (details) details.open=true;
+}
+function focusPaperScore(name) {
+  const field=dialog.querySelector('[data-form="paper"]').elements.namedItem(name);
+  if (!field) return;
+  revealPaperScore(field);
+  field.focus();
 }
 function importModal(type) {
   const backup=type==='import';
@@ -498,9 +515,8 @@ const actions = {
     renderPaperDetails(target);
     target.querySelector('#paper-details').focus();
   },
-  'paper-edit-section':key=>{
-    dialog.querySelector('[data-form="paper"]').elements.namedItem('section'+key)?.focus();
-  },
+  'paper-edit-section':key=>focusPaperScore('section'+key),
+  'paper-edit-unit':key=>focusPaperScore('unit-'+key),
   'paper-use-reference':()=>{
     const target=dialog.querySelector('[data-form="paper"]');
     if (target.querySelector('input:invalid[type="number"]')) return;
@@ -511,7 +527,7 @@ const actions = {
     field.removeAttribute('data-auto-score');
     field.value=review.total.score;
     updatePaper(target);
-    target.querySelector('#paper-review-title').focus({preventScroll:true});
+    target.querySelector('#paper-review-total').focus({preventScroll:true});
   },
   'template-import':()=>batchModal('practice-templates'),
   'outline-import':()=>batchModal('reference-books'),
@@ -1050,6 +1066,10 @@ document.addEventListener('input',event=>{
     flags.library.query=field.value; updateLibrary();
   }
 });
+document.addEventListener('invalid',event=>{
+  const field=event.target;
+  if (field.form?.dataset.form==='paper') revealPaperScore(field);
+},true);
 document.addEventListener('focusout',event=>{
   const field=event.target;
   if (field.form?.dataset.form==='paper' && field.matches('[data-paper-score]') && field.value==='') updatePaper(field.form);

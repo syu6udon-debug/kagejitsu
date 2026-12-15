@@ -31,8 +31,8 @@ function scoreInput(label, name, value, max, attrs='') {
     <small id="${hint}" class="score-limit">/ ${dec(max)}点</small>
   </span><small id="${origin}" class="score-origin" hidden></small></label>`;
 }
-const marks = (label, name, value, checked, detail='') =>
-  `<label class="check"><input type="checkbox" name="${name}" value="${e(value)}"${checked?' checked':''}><span>${e(label)}${detail}</span></label>`;
+const marks = (label, name, value, checked) =>
+  `<label class="check"><input type="checkbox" name="${name}" value="${e(value)}"${checked?' checked':''}><span>${e(label)}</span></label>`;
 
 export function paperForm(template, paper, row, plan, entry, practiceDate) {
   return form('paper', grid(
@@ -48,20 +48,38 @@ export function paperForm(template, paper, row, plan, entry, practiceDate) {
       ${aidField(row)}</div>
     </details>
     <div id="paper-details" tabindex="-1"></div>
-    <section id="paper-review" class="fields paper-review" aria-labelledby="paper-review-title">
-      <h3 id="paper-review-title" tabindex="-1">保存前の得点</h3>
-      <ul id="paper-review-sections" class="paper-review-sections" hidden></ul>
-      <div id="paper-review-total" aria-live="polite"></div>
+    <div id="paper-review" class="fields paper-review">
       <output id="paper-score" class="muted paper-output" aria-live="polite"></output>
+      <div id="paper-review-note"></div>
+      <details id="paper-review-breakdown" hidden><summary>大問別の得点・修正</summary>
+        <ul id="paper-review-sections" class="paper-review-sections"></ul>
+      </details>
+      <details id="paper-review-help" hidden><summary>得点表示について</summary>
+        <div id="paper-review-explanation"></div>
+      </details>
       ${scoreInput('自己採点の総合得点','manual',paper.manualScore,1000000)}
-      <div id="paper-review-use" hidden>${btn('採点表と照合した参考点を総合得点に使う','paper-use-reference')}</div>
-    </section>`, {id:row?.id});
+      <div id="paper-review-use" hidden>${btn('照合した参考点を使う','paper-use-reference')}</div>
+    </div>`, {id:row?.id,actions:'<div id="paper-review-total" aria-live="polite" tabindex="-1"></div>'});
+}
+
+function questionRow(question, unit, key, j, checked) {
+  const name=question.number ? '小問 '+question.number : '大問全体';
+  const answers=question.answerNumbers?.join('・');
+  const label=`<label class="check"><input type="checkbox" name="missed" value="${key}"${checked?' checked':''}>
+    <span>${e(name)}${answers?` <small>解答 ${e(answers)}</small>`:''}</span></label>`;
+  if (unit?.mode==='binary' || unit?.mode==='manual') {
+    return `<div class="paper-question">${label}<button type="button" class="btn ghost paper-unit-mark" data-action="paper-edit-unit"
+      data-id="${key}" aria-label="${e(name+'の得点を入力・修正')}"><span data-unit-result="${j}"></span>
+      <small aria-hidden="true" data-unit-prompt${unit.mode==='manual' && unit.mark===null?'':' hidden'}>入力</small></button></div>`;
+  }
+  const status=unit?.mode==='overlap' ? '解答欄の重複あり' : question.points===undefined ? '配点未登録' : '配点未確認';
+  return `<div class="paper-question">${label}${unit?`<small>${question.points===undefined?'':dec(question.points)+'点 · '}${status}</small>`:''}</div>`;
 }
 
 export function paperDetails(template, paper, result, draft) {
   const { indices } = result;
   const guide=paper.unitScoring
-    ? '「単位全体で0点」の項目は、0点ならチェックします。部分点や条件付き採点は得点を入力してください。'
+    ? '0点の小問にチェック。部分点は得点をタップして入力。'
     : '誤答・未解答・部分点にチェックしてください。';
   const sectionChecks=indices.filter(i=>result.allocations[i]?.needsConfirmation).map(i=>
     marks('大問 '+paper.sections[i].number+'は'+(result.allocations[i].remainingMax===null ?
@@ -70,39 +88,25 @@ export function paperDetails(template, paper, result, draft) {
   const totalCheck=result.needsTotalConfirmation ?
     check('大問の単純合計が総合点と確認した','total-sum',draft.totalSum) : '';
   return `<div class="fields paper-breakdown">
-    <h3>大問別得点・誤答</h3><p><small>${guide}</small></p>
+    <p><small>${guide}</small></p>
     ${indices.map(i => {
       const section=paper.sections[i];
       const questions=errorOptions(section);
       const notes=questions.filter(question=>question.unit || question.grading);
       const allocation=result.allocations[i];
-      const corrections=[];
+      const corrections=allocation?.units.flatMap((unit,j)=>unit.mode==='binary' || unit.mode==='manual' ?
+        scoreInput('小問 '+questions[j].number+' の得点','unit-'+unit.key,draft.unitMarks[unit.key],questions[j].points,'data-unit-score="'+unit.key+'"') : []) ?? [];
       return `<fieldset class="paper-fields paper-section"><legend>大問 ${e(section.number)}</legend>
-        ${scoreInput(`大問 ${section.number} の得点`,'section'+i,draft.scores[i],section.points,'data-section-score="'+i+'"')}
         <div class="paper-questions">${questions.map((q,j)=>{
           const key=errorKey(i,j);
-          const caption=q.number ? ['小問 '+q.number,q.answerNumbers?.length && '解答番号 '+q.answerNumbers.join('・')].filter(Boolean).join(' · ') : '大問全体（誤答あり）';
-          const unit=allocation?.units[j];
-          if (unit) {
-            const unitInput=unit.mode==='manual' || unit.mode==='binary' ?
-              scoreInput('小問 '+q.number+' の得点','unit-'+key,draft.unitMarks[key],q.points,'data-unit-score="'+key+'"') : '';
-            if (unit.mode==='binary') {
-              corrections.push(unitInput);
-              return marks(caption+' · 単位全体で0点','missed',key,draft.missed.has(key),
-                `<br><small data-unit-result="${j}"></small>`);
-            }
-            const status=unit.mode==='overlap' ? '解答欄の重複あり' : q.points===undefined ? '配点未登録' : '配点未確認';
-            return `<div>${marks(caption,'missed',key,draft.missed.has(key))}
-              ${unitInput ? unitInput+`<small data-unit-result="${j}"></small>` :
-                '<small>'+status+(q.points===undefined ? '' : ' · 登録配点 '+dec(q.points)+'点')+'</small>'}</div>`;
-          }
-          return marks(caption,'missed',key,draft.missed.has(key));
+          return questionRow(q,allocation?.units[j],key,j,draft.missed.has(key));
         }).join('')}</div>
-        ${corrections.length ? `<details>
-          <summary>固定配点・一括採点の点を修正</summary><div class="fields">${corrections.join('')}</div>
-        </details>` : ''}
-        ${allocation && allocation.remainingMax!==null ?
-          scoreInput('配点未登録の範囲の合計得点','remainder-'+i,draft.remainders[i],allocation.remainingMax,'data-remainder-score="'+i+'"') : ''}
+        <details class="paper-section-edit"><summary>得点を修正 <small data-section-result></small></summary><div class="fields">
+          ${scoreInput(`大問 ${section.number} の得点`,'section'+i,draft.scores[i],section.points,'data-section-score="'+i+'"')}
+          ${corrections.join('')}
+          ${allocation && allocation.remainingMax!==null ?
+            scoreInput('配点未登録の範囲の合計得点','remainder-'+i,draft.remainders[i],allocation.remainingMax,'data-remainder-score="'+i+'"') : ''}
+        </div></details>
         ${section.field || notes.length ? `<details><summary>単元・配点条件</summary>
           ${section.field?`<p><small>${e(section.field)}</small></p>`:''}
           ${notes.map(q=>`<p><small>${e([q.number && '小問 '+q.number,q.unit,condition[q.grading?.kind],q.grading?.note].filter(Boolean).join(' · '))}</small></p>`).join('')}
@@ -117,7 +121,7 @@ export function paperDetails(template, paper, result, draft) {
   </div>`;
 }
 
-const scoreKinds = {manual:'手入力',calculated:'確定できる計算値',ready:'確認待ちの計算値',reference:'参考点',range:'参考範囲'};
+const scoreKinds = {manual:'手入力',calculated:'確定',ready:'仮',reference:'参考',range:'範囲'};
 function reviewValue(row) {
   if (row.kind==='unavailable') return '未確定 / '+dec(row.max)+'点';
   return (row.kind==='range' ? dec(row.low)+'〜'+dec(row.high) : dec(row.score))+' / '+dec(row.max)+'点';
@@ -128,23 +132,32 @@ function knownScore(row) {
 export function renderPaperReview(target, review, expanded, unverified) {
   const totalBox=target.querySelector('#paper-review-total');
   const sectionBox=target.querySelector('#paper-review-sections');
+  const notes=target.querySelector('#paper-review-note');
+  const explanation=target.querySelector('#paper-review-explanation');
   const copy=target.querySelector('#paper-review-use');
   const total=review?.total;
   const showPreview=expanded || total?.kind==='manual' || total?.kind==='calculated';
-  let header='<p>総合得点は未入力です。</p>';
-  if (!review) header='<p>選択問題を指定すると満点と得点を表示します。</p>';
+  let header=`<p class="paper-review-mark"><strong>— / ${total?dec(total.max)+'点':'—'}</strong> <span class="pill">未入力</span></p>`;
+  let note='';
+  let help='';
+  if (!review) header='<p class="paper-review-mark"><strong>— / —</strong> <span class="pill">選択待ち</span></p>';
   else if (showPreview && total.kind==='unavailable') {
-    header=`<p class="paper-review-mark"><strong>${reviewValue(total)}</strong></p>
-      <p>${unverified?'配点の出典が未確認です。':'総合得点は自己採点値を入力してください。'}</p>`;
+    header=`<p class="paper-review-mark"><strong>— / ${dec(total.max)}点</strong> <span class="pill">未確定</span></p>`;
+    if (!unverified) note='<p>総合得点は自己採点値を入力してください。</p>';
   } else if (showPreview) {
     const lower=total.low??total.score;
     const upper=total.high??total.score;
     const interval=(a,b)=>dec(a)+(a===b?'':'〜'+dec(b));
     header=`<p class="paper-review-mark"><strong>${reviewValue(total)}</strong> <span class="pill">${scoreKinds[total.kind]}</span></p>
-      <p>得点率 ${interval(lower/total.max*100,upper/total.max*100)}% · 合計失点 ${interval(total.max-upper,total.max-lower)}点</p>${knownScore(total)}
-      ${total.assumesAddition?'<small>大問を単純合計した場合の参考です。</small>':''}
-      ${total.kind==='reference'||total.kind==='range'?'<small>参考点では、得点が未入力の小問を誤答チェック済みなら0点、未チェックなら満点と仮定します。</small>':''}
-      ${review.comparison?`<small>手入力を採用 · ${scoreKinds[review.comparison.kind]} ${reviewValue(review.comparison)}</small>`:''}`;
+      <p class="paper-review-metrics">得点率 ${interval(lower/total.max*100,upper/total.max*100)}% · 合計失点 ${interval(total.max-upper,total.max-lower)}点</p>`;
+    note=knownScore(total)+
+      (total.assumesAddition?'<small class="bad">合算条件は未確認です。</small>':'')+
+      (review.comparison?`<small>手入力を採用 · ${scoreKinds[review.comparison.kind]} ${reviewValue(review.comparison)}</small>`:'');
+    if (total.kind==='ready') help='<p><small>「全問の丸つけ完了」で仮得点を確定できます。</small></p>';
+    if (total.kind==='reference'||total.kind==='range') {
+      help='<p><small>得点が未入力の小問は、チェック済みなら0点、未チェックなら満点と仮定します。</small></p>'+
+        (total.assumesAddition?'<p><small>総合得点は、大問を単純合計した場合の参考値です。</small></p>':'');
+    }
   }
   const rows=expanded && review ? review.sections.map(row=>`
     <li><div><strong>大問 ${e(row.number)}</strong> <span>${reviewValue(row)}</span>
@@ -152,7 +165,10 @@ export function renderPaperReview(target, review, expanded, unverified) {
       ${btn('修正','paper-edit-section',row.i,'ghost')}</li>`).join('') : '';
   if (totalBox.innerHTML!==header) totalBox.innerHTML=header;
   if (sectionBox.innerHTML!==rows) sectionBox.innerHTML=rows;
-  sectionBox.hidden=!rows;
+  if (notes.innerHTML!==note) notes.innerHTML=note;
+  if (explanation.innerHTML!==help) explanation.innerHTML=help;
+  target.querySelector('#paper-review-breakdown').hidden=!rows;
+  target.querySelector('#paper-review-help').hidden=!help;
   copy.hidden=!expanded || total?.kind!=='reference' || Boolean(target.querySelector('input:invalid[type="number"]'));
 }
 export function readPaperForm(form, snapshot) {

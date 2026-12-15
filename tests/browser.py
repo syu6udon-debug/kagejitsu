@@ -292,6 +292,13 @@ def verify_paper(page, temp):
             ]},
         ],
     })
+    template["templates"][0]["runs"].append({
+        "round":5,"additive":True,"sections":[
+            {"number":str(i),"points":25,"questions":[
+                {"number":"問1","points":25,"grading":{"kind":"fixed"}}
+            ]} for i in range(1,9)
+        ],
+    })
     # A second material in the same file proves the whole batch is committed together.
     second = dict(template["templates"][0], id="another-fixture", title="架空の別教材",
                   source={"status":"unverified","description":"未確認の架空配点"})
@@ -326,6 +333,9 @@ def verify_paper(page, temp):
     def result(text):
         expect(dialog.locator("#paper-score")).to_have_text(text)
 
+    def review(text):
+        expect(dialog.locator("#paper-review-total")).to_contain_text(text)
+
     def score_input(name,value,automatic):
         control=dialog.locator(f'[name="{name}"]')
         expect(control).to_have_value(value)
@@ -351,6 +361,7 @@ def verify_paper(page, temp):
     assert state(page)["practices"][-1]["paper"]["scores"] == [0,None]
     page.locator('[data-action="practice"][data-id]').filter(has_text="編集").first.click()
     field(dialog,"section1",4)
+    dialog.get_by_text("合算条件を入力（任意）",exact=True).click()
     dialog.locator('[name="total-sum"]').check()
     score_input("manual","4",True)
     submit(dialog)
@@ -358,12 +369,14 @@ def verify_paper(page, temp):
     select_run(1)
     reveal()
     assert "架空の非表示正答" not in dialog.inner_html()
-    result("丸つけ確認前 · 仮得点 20点 · 失点 0点")
+    review("20 / 20点")
+    review("確認待ちの計算値")
     error("0:0").check()
-    result("丸つけ確認前 · 仮得点 16点 · 失点 4点")
+    review("16 / 20点")
+    review("得点率 80% · 合計失点 4点")
     score_input("manual","",False)
     dialog.locator('[name="confirmed"]').check()
-    result("失点 4点")
+    review("確定できる計算値")
     score_input("manual","16",True)
     score_input("section0","6",True)
     error("0:1").check()
@@ -406,7 +419,7 @@ def verify_paper(page, temp):
     assert "架空の選択単元D" not in dialog.inner_html()
     error("2:0").check()
     dialog.locator('[name="confirmed"]').check()
-    result("失点 10点")
+    review("得点率 75% · 合計失点 10点")
     dialog.locator('[name="choice"][value="4"]').uncheck()
     dialog.locator('[name="choice"][value="5"]').check()
     assert error("2:0").is_checked()
@@ -424,7 +437,7 @@ def verify_paper(page, temp):
     reveal()
     dialog.get_by_label("試行",exact=True).select_option("redo")
     dialog.locator('[name="confirmed"]').check()
-    result("失点 0点")
+    review("得点率 100% · 合計失点 0点")
     score_input("manual","20",True)
     submit(dialog)
     expect(page.get_by_text("全問正解（丸つけ確認済み）",exact=False)).to_be_visible()
@@ -521,6 +534,7 @@ def verify_paper(page, temp):
     confirmed.check()
     score_input("manual","",False)
     score_input("section0","",False)
+    dialog.get_by_text("合算条件を入力（任意）",exact=True).click()
     dialog.locator('[name="section-sum"][value="0"]').check()
     score_input("section0","",False)
     expect(dialog.locator('[name="unit-0:4"]')).to_have_value("")
@@ -531,6 +545,11 @@ def verify_paper(page, temp):
     field(dialog,"remainder-1",0)
     score_input("section1","4",True)
     score_input("manual","",False)
+    review("12 / 20点")
+    review("参考点")
+    dialog.get_by_role("button",name="採点表と照合した参考点を総合得点に使う").click()
+    score_input("manual","12",False)
+    field(dialog,"manual","")
     dialog.locator('[name="total-sum"]').check()
     score_input("manual","12",True)
     dialog.get_by_text("固定配点・一括採点の点を修正",exact=True).click()
@@ -551,6 +570,24 @@ def verify_paper(page, temp):
     score_input("manual","13",True)
     expect(dialog.locator('[name="unit-0:3"]')).to_have_value("2")
     close(dialog)
+
+    select_run(5)
+    reveal()
+    review("200 / 200点")
+    assert not dialog.locator("#paper-sum-options").count()
+    for index in range(8):
+        error(f"{index}:0").check()
+    review("0 / 200点")
+    review("得点率 0% · 合計失点 200点")
+    expect(dialog.locator("#paper-review-sections li")).to_have_count(8)
+    confirmed.check()
+    dialog.evaluate("node=>node.scrollTop=node.scrollHeight")
+    expect(dialog.locator("#paper-review-total")).to_be_in_viewport(ratio=1)
+    expect(dialog.get_by_role("button",name="保存",exact=True)).to_be_in_viewport(ratio=1)
+    score_input("manual","0",True)
+    submit(dialog)
+    zero=state(page)["practices"][-1]
+    assert (zero["score"],zero["max"],zero["paper"]["manualScore"])==(0,200,None)
     page.context.set_offline(False)
 
 
@@ -953,7 +990,7 @@ def verify_quick_record(page, temp):
     expect(picker.locator("option")).to_have_count(2)
     picker.select_option("days:2")
     submit(dialog,"入力へ")
-    expect(dialog.get_by_role("heading")).to_have_text("共テ-数ⅠA-21年-本2-未")
+    expect(dialog.get_by_role("heading",level=2)).to_have_text("共テ-数ⅠA-21年-本2-未")
     assert "等加速度運動" not in dialog.inner_html()
     dialog.get_by_text("正式名称・教材情報",exact=True).click()
     expect(dialog.get_by_text("架空の正式な数学問題集 第2回",exact=True)).to_be_visible()
@@ -1119,7 +1156,7 @@ def verify_strategy(page, temp):
     page.reload()
     page.get_by_role("button",name="学習戦略",exact=True).click()
     dialog.get_by_role("button",name="結果を記録",exact=True).click()
-    expect(dialog.get_by_role("heading")).to_contain_text("架空の学校用予想問題集")
+    expect(dialog.get_by_role("heading",level=2)).to_contain_text("架空の学校用予想問題集")
     expect(dialog.locator('[name="date"]')).to_have_value("2026-12-13")
     field(dialog,"manual",10)
     submit(dialog)

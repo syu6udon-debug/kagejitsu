@@ -198,6 +198,14 @@ dialog[data-keyboard] .dialog-head, dialog[data-keyboard] form[data-form="paper"
 .paper-output:empty { display:none }
 .paper-output { font-size:.9rem; font-weight:650; white-space:normal }
 .paper-meta { border-top:1px solid var(--line); margin-top:0 }
+.paper-review { border-top:1px solid var(--line); padding-block-start:12px }
+.paper-review-mark { display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-variant-numeric:tabular-nums }
+.paper-review-mark strong { font-size:1.3rem }
+.paper-review small:not([hidden]) { display:block }
+.paper-review-sections { list-style:none; padding:0; margin:0 }
+.paper-review-sections li { display:flex; align-items:center; justify-content:space-between; gap:8px; border-bottom:1px solid var(--line) }
+.paper-review-sections li + li { margin-top:2px }
+.paper-review-sections .btn { flex:none }
 form[data-form="paper"] > .actions {
   position:sticky; bottom:0; z-index:1; border-top:1px solid var(--line);
   margin-top:0; padding:8px 0; background:var(--surface);

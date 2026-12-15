@@ -55,7 +55,7 @@ export function paperForm(template, paper, row, plan, entry, practiceDate) {
 export function paperDetails(template, paper, result, draft) {
   const { indices } = result;
   const guide=paper.unitScoring
-    ? '固定配点・完全正答・順不同は、採点単位全体が0点ならチェックします。部分点は得点を入力します。'
+    ? '「単位全体で0点」の項目は、0点ならチェックします。部分点や条件付き採点は得点を入力してください。'
     : '誤答・未解答・部分点にチェックしてください。';
   return `<div class="fields paper-breakdown">
     <h3>大問別得点・誤答</h3><p><small>${guide}</small></p>
@@ -123,6 +123,7 @@ export function readPaperForm(form, snapshot) {
     confirmed:data.has('confirmed'),
     manualScore:value('manual'),
     ...(snapshot.unitScoring && {unitScoring:{
+      ...(snapshot.unitScoring.version!==undefined && {version:snapshot.unitScoring.version}),
       marks:marksFrom('unit-score'),
       remainders:marksFrom('remainder-score'),
       sections:data.getAll('section-sum'),
@@ -139,8 +140,10 @@ export function showPaperScore(field, automatic, caption, autoLabel='自動入�
     field.toggleAttribute('data-auto-score',automatic!==null);
   }
   const origin=field.closest('label').querySelector('.score-origin');
+  const conflict=field.value!=='' && automatic!==null && Number(field.value)!==automatic;
   const text=field.hasAttribute('data-auto-score') ? autoLabel :
-    field.value!=='' ? (automatic!==null && Number(field.value)!==automatic ? '手入力 · 自動なら '+dec(automatic)+'点' : '手入力') : caption;
+    field.value!=='' ? (conflict ? '手入力を採用 · 計算値 '+dec(automatic)+'点と不一致' : '手入力') : caption;
+  origin.classList.toggle('bad',conflict);
   if (origin.textContent!==text) origin.textContent=text;
   origin.hidden=!text;
 }

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { defaultState, validateState, conversion, unitStats } from '../core.mjs';
-import { importBatch, mergeTemplate, paperSnapshot, paperResult, validatePaper, paperUnitStats, selectedErrors, referenceSuggestions } from '../paper.mjs';
+import { importBatch, mergeTemplate, paperSnapshot, paperResult, validatePaper, paperUnitStats, selectedErrors, referenceSuggestions, UNIT_SCORING_VERSION } from '../paper.mjs';
 
 const fixture = kind => JSON.parse(readFileSync(new URL(`../templates/${kind}.json`,import.meta.url)));
 const [template] = importBatch(fixture('practice-templates'),'practice-templates');
@@ -170,6 +170,69 @@ test('an incomplete points map can use a verified remainder without inventing pe
   assert.equal(paperUnitStats([{paper:complete,subject:'物理',attempt:'first'}])
     .find(row=>row.unit==='架空部分').lossCount,0);
   assert.throws(()=>validatePaper({...complete,unitScoring:{remainders:{0:5}}}));
+});
+test('unit scoring combines checkbox results and manual points without blocking other selected sections',()=>{
+  const questions=[
+    ...allocationQuestions.map(q=>q.grading.kind==='unordered' ?
+      {...q,grading:{...q.grading,allOrNothing:true}} : q),
+    {number:'5',points:4,unit:'架空順不同の部分点',grading:{kind:'unordered'}},
+    {number:'6',points:2,unit:'架空の条件付き',grading:{kind:'other'}},
+    {number:'7',points:1,unit:'架空の条件不明',grading:{kind:'unknown'}},
+  ];
+  const snapshot=paper(0,{additive:true,sections:[{number:'1',points:19,questions},
+    {number:'2',points:10,questions:[{...allocationQuestions[0],points:10,unit:'選択済み'}]},
+    {number:'3',points:15,questions:[{...allocationQuestions[0],points:15,unit:'選択外'}]}],
+    choiceGroups:[{count:1,sections:['2','3']}], selected:['2'], scores:[null,null,null],
+    missed:['0:0','0:1','0:2','1:0'], unitScoring:{version:UNIT_SCORING_VERSION,marks:{'0:3':2.5,'0:5':0}}});
+  assert.equal(paperResult(validatePaper(snapshot)).score,null);
+  const incomplete={...snapshot,confirmed:true};
+  const partial=paperResult(validatePaper(incomplete));
+  assert.equal(partial.max,29);
+  assert.deepEqual(partial.sectionScores,[null,0,null]);
+  assert.equal(partial.score,null);
+  const lossFor=(record,unit)=>paperUnitStats([{paper:record,subject:'物理',attempt:'first'}]).find(row=>row.unit===unit)?.loss;
+  assert.equal(lossFor(incomplete,'架空固定'),2);
+  assert.equal(lossFor(incomplete,'架空完全'),3);
+  assert.equal(lossFor(incomplete,'架空順不同'),3);
+  assert.equal(lossFor(incomplete,'架空部分'),1.5);
+  assert.equal(lossFor(incomplete,'架空順不同の部分点'),undefined);
+  assert.equal(lossFor(incomplete,'選択済み'),10);
+  assert.equal(lossFor(incomplete,'選択外'),undefined);
+  const plausible={...incomplete,scores:[3,null,null]};
+  assert.equal(paperResult(validatePaper(plausible)).score,3);
+  assert.equal(lossFor(plausible,'架空固定'),2);
+  const impossible={...incomplete,scores:[8,null,null]};
+  assert.deepEqual(paperResult(validatePaper(impossible)).sectionConflicts,[0]);
+  assert.equal(lossFor(impossible,'架空固定'),0);
+  const filled={...incomplete,unitScoring:{...incomplete.unitScoring,
+    marks:{...incomplete.unitScoring.marks,'0:4':1,'0:6':1}}};
+  assert.equal(paperResult(validatePaper(filled)).score,4.5);
+  assert.equal(lossFor(filled,'架空順不同の部分点'),3);
+
+  const corrected={...filled,scores:[null,2,null],unitScoring:{
+    ...filled.unitScoring,marks:{...filled.unitScoring.marks,'0:1':1}}};
+  const result=paperResult(validatePaper(corrected));
+  assert.deepEqual(result.sectionConflicts,[1]);
+  assert.equal(result.allocations[0].units[1].conflictingMark,true);
+  assert.deepEqual(result.sectionScores,[5.5,2,null]);
+  assert.equal(lossFor(corrected,'架空完全'),2);
+  assert.equal(lossFor(corrected,'選択済み'),0);
+  assert.equal(paperUnitStats([{paper:corrected,subject:'物理',attempt:'first'}])
+    .find(row=>row.unit==='選択済み').lossCount,0);
+  assert.equal(paperResult({...corrected,manualScore:9}).totalConflict,true);
+  assert.equal(paperResult({...corrected,manualScore:9}).score,9);
+  assert.equal(paperResult({...corrected,totalAdditive:false,manualScore:9}).totalConflict,false);
+  assert.equal(paperResult({...corrected,totalAdditive:false}).score,null);
+});
+test('unordered scoring from an older snapshot stays unchanged across serialization',()=>{
+  const earlier=paper(0,{sections:[{number:'1',points:3,questions:[allocationQuestions[2]]}],
+    scores:[null],confirmed:true,missed:['0:0'],unitScoring:{}});
+  const raw=JSON.stringify(earlier);
+  assert.equal(paperResult(validatePaper(JSON.parse(raw))).score,0);
+  assert.equal(JSON.stringify(earlier),raw);
+  const current={...earlier,unitScoring:{version:UNIT_SCORING_VERSION}};
+  assert.equal(paperResult(validatePaper(current)).score,null);
+  assert.equal(paperResult(validatePaper({...current,unitScoring:{...current.unitScoring,marks:{'0:0':0}}})).score,0);
 });
 test('75 fictional papers with 2,727 units import without changing conservative round flags',()=>{
   const templates=Array.from({length:75},(_,i)=>({

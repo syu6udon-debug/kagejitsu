@@ -278,11 +278,13 @@ def verify_paper(page, temp):
     template["templates"][0]["runs"][0]["sections"][0]["questions"][0]["correctAnswers"] = ["架空の非表示正答"]
     template["templates"][0]["runs"].append({
         "round":4,"additive":False,"sections":[
-            {"number":"1","points":12,"questions":[
-                {"number":str(i+1),"answerNumbers":numbers,"points":points,"grading":{"kind":kind},
+            {"number":"1","points":14,"questions":[
+                {"number":str(i+1),"answerNumbers":numbers,"points":points,
+                 "grading":{"kind":kind,**({"allOrNothing":True} if i==2 else {})},
                  "unit":"架空の単位"+str(i+1)}
                 for i,(numbers,points,kind) in enumerate([
-                    (["1"],2,"fixed"),(["2","3"],3,"allCorrect"),(["4","5"],3,"unordered"),(["6","7"],4,"partial")
+                    (["1"],2,"fixed"),(["2","3"],3,"allCorrect"),(["4","5"],3,"unordered"),(["6","7"],4,"partial"),
+                    (["8","9"],2,"unordered")
                 ])
             ]},
             {"number":"2","points":6,"questions":[
@@ -372,7 +374,7 @@ def verify_paper(page, temp):
     field(dialog,"manual",17)
     field(dialog,"section0",5)
     score_input("section1","10",True)
-    expect(dialog.locator("#section0-origin")).to_have_text("手入力 · 自動なら 6点")
+    expect(dialog.locator("#section0-origin")).to_have_text("手入力を採用 · 計算値 6点と不一致")
     error("0:1").check()
     score_input("manual","17",False)
     score_input("section0","5",False)
@@ -511,31 +513,42 @@ def verify_paper(page, temp):
     assert dialog.locator('[name="missed"][value="0:1"]').count()==1
     error("0:1").check()
     expect(dialog.locator(".paper-section").first.locator('[data-unit-result="1"]')).to_have_text("仮 0 / 3点")
+    error("0:2").check()
+    expect(dialog.locator(".paper-section").first.locator('[data-unit-result="2"]')).to_have_text("仮 0 / 3点")
+    error("0:2").uncheck()
     field(dialog,"unit-0:3",2)
     field(dialog,"unit-1:0",4)
     confirmed.check()
     score_input("manual","",False)
     score_input("section0","",False)
     dialog.locator('[name="section-sum"][value="0"]').check()
-    score_input("section0","7",True)
+    score_input("section0","",False)
+    expect(dialog.locator('[name="unit-0:4"]')).to_have_value("")
+    field(dialog,"unit-0:4",1)
+    score_input("section0","8",True)
     dialog.locator('[name="section-sum"][value="1"]').check()
     score_input("section1","",False)
     field(dialog,"remainder-1",0)
     score_input("section1","4",True)
     score_input("manual","",False)
     dialog.locator('[name="total-sum"]').check()
-    score_input("manual","11",True)
+    score_input("manual","12",True)
+    dialog.get_by_text("固定配点・一括採点の点を修正",exact=True).click()
+    field(dialog,"unit-0:1",1)
+    expect(dialog.locator("#paper-score")).to_contain_text("手入力を保存します")
+    expect(dialog.locator(".paper-section").first.locator('[data-unit-result="1"]')).to_contain_text("不一致")
+    score_input("manual","13",True)
     submit(dialog)
     row=state(page)["practices"][-1]
     assert row["paper"]["additive"] is False and row["paper"]["manualScore"] is None
-    assert row["paper"]["scores"]==[None,None] and row["score"]==11
-    assert row["paper"]["unitScoring"]["marks"]=={"0:3":2,"1:0":4}
+    assert row["paper"]["scores"]==[None,None] and row["score"]==13
+    assert row["paper"]["unitScoring"]["marks"]=={"0:1":1,"0:3":2,"0:4":1,"1:0":4}
     assert row["paper"]["unitScoring"]["remainders"]=={"1":0}
-    assert [r["number"] for r in state(page)["reviews"] if r["practiceId"]==row["id"]]==["1 / 2","1 / 4","2 / 1"]
+    assert [r["number"] for r in state(page)["reviews"] if r["practiceId"]==row["id"]]==["1 / 2","1 / 4","1 / 5","2 / 1"]
     page.reload()
     expect(page.get_by_role("heading",name="演習履歴")).to_be_visible()
     page.locator(f'[data-action="practice"][data-id="{row["id"]}"]').click()
-    score_input("manual","11",True)
+    score_input("manual","13",True)
     expect(dialog.locator('[name="unit-0:3"]')).to_have_value("2")
     close(dialog)
     page.context.set_offline(False)
@@ -1155,11 +1168,11 @@ def main():
         mobile.on("pageerror", lambda error: errors.append(str(error)))
         verify_mobile(mobile)
         print("PASS mobile: five routes, viewport and dialog sizing (Chromium emulation)")
-        paper = browser.new_context(**playwright.devices["iPhone 13"]).new_page()
+        paper = browser.new_context(**playwright.devices["iPhone XR"]).new_page()
         paper.set_default_timeout(7000)
         paper.on("pageerror", lambda error: errors.append(str(error)))
         verify_paper(paper, Path(temp))
-        print("PASS paper: v1 migration, spoiler control, combined results, section choices, analysis, review references, offline")
+        print("PASS paper (iPhone XR profile): v1 migration, spoiler control, mixed marks, conflicts, section choices, analysis, review references, offline")
         planner = browser.new_context(**playwright.devices["iPhone 13"]).new_page()
         planner.set_default_timeout(7000)
         planner.on("pageerror",lambda error: errors.append(str(error)))

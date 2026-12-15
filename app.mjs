@@ -14,7 +14,7 @@ import {
 } from './forms.mjs';
 import { btn, dec, form, input } from './ui.mjs';
 import demo from './demo.mjs';
-import { importBatch, mergeTemplate, paperSnapshot, validatePaper, paperResult, selectedErrors, paperError } from './paper.mjs';
+import { importBatch, mergeTemplate, paperSnapshot, validatePaper, paperResult, selectedErrors, paperError, UNIT_SCORING_VERSION } from './paper.mjs';
 import { paperTitle, paperPicker, paperOptions, paperForm, paperDetails, readPaperForm, showPaperScore, referenceBody } from './paper-ui.mjs';
 
 import { WEEKDAYS, studyStages, studyPlan, runKey, dayLimit } from './study-plan.mjs';
@@ -256,7 +256,7 @@ function openTemplate(key, plan, practiceDate) {
   const template = find('practiceTemplates',templateId);
   const run = template?.runs.find(r=>r.round===Number(round));
   if (!run) throw Error('教材・試験回が見つかりません。テンプレートを確認してください。');
-  openPaper({...template,source:run.source??template.source},{...paperSnapshot(template,run),unitScoring:{},selected:[],scores:run.sections.map(()=>null),
+  openPaper({...template,source:run.source??template.source},{...paperSnapshot(template,run),unitScoring:{version:UNIT_SCORING_VERSION},selected:[],scores:run.sections.map(()=>null),
     missed:[],confirmed:false,manualScore:null},undefined,plan,practiceDate);
 }
 function renderPaperDetails(target) {
@@ -301,6 +301,7 @@ function updatePaper(target) {
   let warning=true;
   let message='各組で指定された数の大問を選んでください。';
   if (result) {
+    let unitConflict=false;
     for (const field of target.querySelectorAll('[data-section-score]')) {
       const i=Number(field.dataset.sectionScore);
       const preview=result.previewScores[i];
@@ -316,7 +317,11 @@ function updatePaper(target) {
         const j=Number(label.dataset.unitResult);
         const unit=allocation.units[j];
         const max=paper.sections[i].questions[j].points;
-        const caption=(unit.mark!==null?'手入力 ':paper.confirmed?'':'仮 ')+dec(unit.score)+' / '+dec(max)+'点';
+        const caption=unit.conflictingMark ?
+          '手入力 '+dec(unit.score)+'点を採用 · チェックからの計算値 '+dec(unit.checkedScore)+'点と不一致' :
+          (unit.mark!==null?'手入力 ':paper.confirmed?'':'仮 ')+dec(unit.score)+' / '+dec(max)+'点';
+        unitConflict ||= unit.conflictingMark;
+        label.classList.toggle('bad',unit.conflictingMark);
         if (label.textContent!==caption) label.textContent=caption;
       }
     }
@@ -325,8 +330,10 @@ function updatePaper(target) {
       message='配点の範囲内で入力してください（小数は2桁まで）。';
     } else if (result.conflictingConfirmation) {
       message='得点と誤答の記録に差があります。誤答の選択を確認してください。';
-    } else if (paper.manualScore!==null && result.subtotal!==null && result.subtotal!==paper.manualScore) {
-      message='大問の合計は '+dec(result.subtotal)+'点です。自己採点の総合点を保存します。';
+    } else if (result.totalConflict) {
+      message='大問の合計は '+dec(result.autoTotal)+'点です。自己採点の総合点を保存します。';
+    } else if (result.sectionConflicts.length || unitConflict) {
+      message='チェックからの計算値と手入力の得点が異なります。手入力を保存します。';
     } else if (paper.confirmed && result.score===null) {
       message=paper.unverified || paper.totalAdditive===false ? '自己採点の総合点を入力できます。' :
         result.subtotal!==null && result.needsTotalConfirmation ? '総合点への合算を確認するか、自己採点の総合点を入力してください。' :

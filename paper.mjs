@@ -14,8 +14,9 @@ const range = x => fields(x, 'from to') && integer(x.from, 1, 99999) && integer(
 function fields(x, allowed) {
   return object(x) && Object.keys(x).every(k => allowed.split(' ').includes(k));
 }
-const rule = x => fields(x, 'kind note') && ['fixed', 'allCorrect', 'unordered', 'partial', 'choice', 'other', 'unknown'].includes(x.kind) &&
-  optional(x.note, v => label(v, 500));
+const rule = x => fields(x, 'kind note allOrNothing') && ['fixed', 'allCorrect', 'unordered', 'partial', 'choice', 'other', 'unknown'].includes(x.kind) &&
+  optional(x.note, v => label(v, 500)) &&
+  optional(x.allOrNothing, value => x.kind==='unordered' && typeof value==='boolean');
 const refs = x => list(x, r => fields(r, 'bookId sectionId') && code(r.bookId) && code(r.sectionId), 0, 30) &&
   distinct(x, r => r.bookId + ':' + r.sectionId);
 const question = q => fields(q, 'number answerNumbers points unit grading references correctAnswers') && label(q.number, 40) &&
@@ -101,12 +102,16 @@ export function activeSectionIndices({ sections, choiceGroups = [], selected }) 
 }
 export const errorOptions = s => s.questions ?? [{ number: '', references:s.references }];
 export const errorKey = (sectionIndex, questionIndex) => `${sectionIndex}:${questionIndex}`;
+export const UNIT_SCORING_VERSION = 2;
 const fixed = q => q.grading?.kind === 'fixed' && q.points !== undefined && (q.answerNumbers?.length ?? 1) === 1;
-function canCalculateSection(paper, section) {
+function canCalculateLegacySection(paper, section) {
   return !paper.unverified && paper.additive && (!section.grading || section.grading.kind === 'fixed') &&
     section.questions?.every(fixed) && sum(section.questions.map(q => q.points)) === section.points;
 }
-const binaryKinds = new Set(['fixed','allCorrect','unordered']);
+function isBinaryUnit(grading,version) {
+  return grading?.kind==='fixed' || grading?.kind==='allCorrect' ||
+    (grading?.kind==='unordered' && (version===undefined || grading.allOrNothing===true));
+}
 function sectionUnits(paper, i, missed) {
   const section = paper.sections[i];
   const questions = section.questions ?? [];
@@ -120,11 +125,12 @@ function sectionUnits(paper, i, missed) {
     const key = errorKey(i,j);
     const shared = question.answerNumbers?.some(number => overlapping.has(number));
     const mode = shared ? 'overlap' : paper.unverified || question.points===undefined ? 'unknown' :
-      binaryKinds.has(question.grading?.kind) ? 'binary' : 'manual';
+      isBinaryUnit(question.grading,paper.unitScoring.version) ? 'binary' : 'manual';
     const typed = paper.unitScoring.marks?.[key];
     const mark = mode==='binary' || mode==='manual' ? typed ?? null : null;
-    const score = mark ?? (mode==='binary' ? (missed.has(key) ? 0 : question.points) : null);
-    return {key,mode,score,mark};
+    const checkedScore = mode==='binary' ? (missed.has(key) ? 0 : question.points) : null;
+    const conflictingMark = checkedScore!==null && mark!==null && checkedScore!==mark && (paper.confirmed || missed.has(key));
+    return {key,mode,points:question.points,score:mark??checkedScore,mark,checkedScore,conflictingMark};
   });
   const registered=units.filter(unit=>unit.mode==='binary' || unit.mode==='manual');
   const difference=cents(section.points)-cents(sum(questions.map(q=>q.points??0)));
@@ -133,11 +139,12 @@ function sectionUnits(paper, i, missed) {
     (difference>0 || (difference===0 && registered.length===units.length));
   const remainingMax=canSum && difference>0 ? difference/100 : null;
   const remainder=paper.unitScoring.remainders?.[i];
+  const minimum=canSum ? sum(registered.map(unit=>unit.score??0).concat(remainder??0)) : null;
+  const maximum=canSum ? sum(registered.map(unit=>unit.score??unit.points).concat(remainder??remainingMax??0)) : null;
   const declared = section.additive ?? (paper.additive || undefined);
-  return {units,canSum,remainingMax,needsConfirmation:canSum && declared===undefined,
+  return {units,canSum,remainingMax,minimum,maximum,needsConfirmation:canSum && declared===undefined,
     accepted:canSum && (declared===true || paper.unitScoring.sections?.includes(String(i))),
-    preview:canSum && registered.every(unit=>unit.score!==null) && (remainingMax===null || remainder!==undefined)
-      ? sum(registered.map(unit=>unit.score).concat(remainder??0)) : null};
+    preview:minimum===maximum ? minimum : null};
 }
 
 function missedWithUnitMarks(paper) {
@@ -203,7 +210,8 @@ export function validatePaper(paper) {
 
 function validateUnitScoring(paper, indices) {
   const settings=paper.unitScoring;
-  if (!fields(settings,'marks sections total remainders') ||
+  if (!fields(settings,'version marks sections total remainders') ||
+      !optional(settings.version,value=>value===UNIT_SCORING_VERSION) ||
       !optional(settings.marks,object) || !optional(settings.remainders,object) || !optional(settings.total,value=>value===true) ||
       !optional(settings.sections,values=>list(values, i=>typeof i==='string',0,50) && distinct(values,i=>i))) {
     throw Error('採点単位の記録形式を確認してください。');
@@ -239,7 +247,7 @@ export function paperResult(paper) {
     if (paper.unitScoring) {
       allocations[i]=sectionUnits(paper,i,missed);
       previewScores[i]=allocations[i].preview;
-    } else if (canCalculateSection(paper, sections[i])) {
+    } else if (canCalculateLegacySection(paper, sections[i])) {
       previewScores[i] = sum(sections[i].questions.filter((_, j) => !missed.has(errorKey(i,j))).map(q => q.points));
     }
   }
@@ -265,9 +273,17 @@ export function paperResult(paper) {
   const subtotal = hasAllSections ? sum(indices.map(i => sectionScores[i])) : null;
   const autoTotal=canSumTotal ? subtotal : null;
   const score = manualScore ?? autoTotal;
+  const sectionConflicts = paper.confirmed ? indices.filter(i=>{
+    if (scores[i]===null) return false;
+    const allocation=allocations[i];
+    if (!allocation) return previewScores[i]!==null && scores[i]!==previewScores[i];
+    return allocation.accepted && (scores[i]<allocation.minimum || scores[i]>allocation.maximum);
+  }) : [];
+  const totalConflict = manualScore!==null && autoTotal!==null && manualScore!==autoTotal;
   const conflictingConfirmation = paper.confirmed && !missedWithUnitMarks(paper).size &&
     ((score !== null && score < max) || indices.some(i => scores[i] !== null && scores[i] < sections[i].points));
   return { indices, score, max, sectionScores, subtotal, autoTotal, previewScores, previewSubtotal, allocations, needsTotalConfirmation,
+    sectionConflicts, totalConflict,
     eligible:previewSubtotal !== null, useInferred, conflictingConfirmation };
 }
 
@@ -279,9 +295,14 @@ export function paperUnitStats(records) {
     const confirmed = paper.confirmed && !result.conflictingConfirmation;
     const missed = missedWithUnitMarks(paper);
     for (const i of result.indices) {
+      const allocation = result.allocations[i];
+      const sectionConflict = result.sectionConflicts.includes(i);
+      // A disagreement with a paper total cannot be attributed to a particular question.
+      const canCertifyLoss = allocation ? confirmed && allocation.accepted && !result.totalConflict && !sectionConflict :
+        result.useInferred;
       paper.sections[i].questions?.forEach((question, j) => {
         const wrong = missed.has(errorKey(i,j));
-        const unit = result.allocations[i]?.units[j];
+        const unit = allocation?.units[j];
         if (unit?.mode==='overlap') return;
         const checked = confirmed && (!unit || unit.mode==='binary' || unit.mark!==null || wrong);
         if (!question.unit || (!checked && !wrong)) return;
@@ -295,7 +316,7 @@ export function paperUnitStats(records) {
           row.count++;
           if (wrong) row.confirmedErrors++;
         }
-        if (result.useInferred && (!unit || unit.score!==null)) {
+        if (canCertifyLoss && (!unit || unit.score!==null)) {
           row.lossCount++;
           if (wrong) row.loss += cents(question.points)-cents(unit?.score ?? 0);
         }

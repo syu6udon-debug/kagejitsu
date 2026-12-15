@@ -14,8 +14,8 @@ import {
 } from './forms.mjs';
 import { btn, dec, form, input } from './ui.mjs';
 import demo from './demo.mjs';
-import { importBatch, mergeTemplate, paperSnapshot, validatePaper, paperResult, selectedErrors, paperError, UNIT_SCORING_VERSION } from './paper.mjs';
-import { paperTitle, paperPicker, paperOptions, paperForm, paperDetails, readPaperForm, showPaperScore, referenceBody } from './paper-ui.mjs';
+import { importBatch, mergeTemplate, paperSnapshot, validatePaper, paperResult, paperScoreSummary, paperUnitPreview, selectedErrors, paperError, UNIT_SCORING_VERSION } from './paper.mjs';
+import { paperTitle, paperPicker, paperOptions, paperForm, paperDetails, readPaperForm, renderPaperReview, showPaperScore, referenceBody } from './paper-ui.mjs';
 
 import { WEEKDAYS, studyStages, studyPlan, runKey, dayLimit } from './study-plan.mjs';
 import { scheduleForm, studyPreview } from './study-plan-ui.mjs';
@@ -290,6 +290,7 @@ function renderPaperDetails(target) {
 function updatePaper(target) {
   const paper = readPaperForm(target, paperDraft.paper);
   const result = paperResult(paper);
+  const review = paperScoreSummary(paper,result);
   const output = target.querySelector('#paper-score');
   const total=target.elements.manual;
   total.max = result?.max ?? 1000000;
@@ -302,6 +303,7 @@ function updatePaper(target) {
   let message='各組で指定された数の大問を選んでください。';
   if (result) {
     let unitConflict=false;
+    const missed=new Set(paper.missed);
     for (const field of target.querySelectorAll('[data-section-score]')) {
       const i=Number(field.dataset.sectionScore);
       const preview=result.previewScores[i];
@@ -309,7 +311,10 @@ function updatePaper(target) {
       const allocation=result.allocations[i];
       const calculated=paper.scores[i]===null ? result.sectionScores[i] :
         paper.confirmed && (!allocation || allocation.accepted) ? preview : null;
-      const hint=preview!==null && (!paper.confirmed || allocation?.needsConfirmation && !allocation.accepted) ?
+      const row=review.sections.find(item=>item.i===i);
+      const hint=row.kind==='reference' ? '参考点 '+dec(row.score)+'点' :
+        row.kind==='range' && row.knownMax>0 ? '参考範囲 '+dec(row.low)+'〜'+dec(row.high)+'点' :
+        preview!==null && (!paper.confirmed || allocation?.needsConfirmation && !allocation.accepted) ?
         '仮得点 '+dec(preview)+'点 · 失点 '+dec(maximum-preview)+'点' :
         preview===null ? (allocation?.canSum ? '未入力の採点単位があります' : '配点から算出できません') : '';
       showPaperScore(field,calculated,hint,calculated===null ? undefined : '自動入力 · 失点 '+dec(maximum-calculated)+'点');
@@ -319,6 +324,7 @@ function updatePaper(target) {
         const max=paper.sections[i].questions[j].points;
         const caption=unit.conflictingMark ?
           '手入力 '+dec(unit.score)+'点を採用 · チェックからの計算値 '+dec(unit.checkedScore)+'点と不一致' :
+          unit.score===null ? '参考 '+dec(paperUnitPreview(unit,missed))+' / '+dec(max)+'点（得点は未入力）' :
           (unit.mark!==null?'手入力 ':paper.confirmed?'':'仮 ')+dec(unit.score)+' / '+dec(max)+'点';
         unitConflict ||= unit.conflictingMark;
         label.classList.toggle('bad',unit.conflictingMark);
@@ -340,14 +346,13 @@ function updatePaper(target) {
         '空欄の採点単位や大問、または自己採点の総合点を入力できます。';
     } else {
       warning=Boolean(paper.unverified);
-      message=result.useInferred ? '失点 '+dec(result.max-result.previewSubtotal)+'点' :
-        !paper.confirmed && paperDraft.expanded && paper.totalAdditive!==false && result.previewSubtotal!==null ?
-          '丸つけ確認前 · 仮得点 '+dec(result.previewSubtotal)+'点 · 失点 '+dec(result.max-result.previewSubtotal)+'点' : '';
+      message='';
     }
     if (paper.unverified) message=[message,'配点未確認'].filter(Boolean).join(' · ');
   }
   output.classList.toggle('bad',warning);
   if (output.value !== message) output.value = message;
+  renderPaperReview(target,review,paperDraft.expanded,paper.unverified);
 }
 function importModal(type) {
   const backup=type==='import';
@@ -471,7 +476,7 @@ const actions = {
         ...(book && {title:book.title,type:'その他',unit:plan.auto.unit??''})}));
     }
     const target=dialog.querySelector('form');
-    target.querySelector(':scope > .actions').insertAdjacentHTML('beforebegin',focusTimeField(state,plan)+
+    target.querySelector('#paper-review, :scope > .actions').insertAdjacentHTML('beforebegin',focusTimeField(state,plan)+
       '<div class="actions">'+btn('学習に戻る','focus-start',key,'ghost')+'</div>');
     target.insertAdjacentHTML('beforeend',`<input type="hidden" name="focusPlan" value="${e(key)}">`);
   },
@@ -492,6 +497,21 @@ const actions = {
     const target = dialog.querySelector('[data-form="paper"]');
     renderPaperDetails(target);
     target.querySelector('#paper-details').focus();
+  },
+  'paper-edit-section':key=>{
+    dialog.querySelector('[data-form="paper"]').elements.namedItem('section'+key)?.focus();
+  },
+  'paper-use-reference':()=>{
+    const target=dialog.querySelector('[data-form="paper"]');
+    if (target.querySelector('input:invalid[type="number"]')) return;
+    const paper=readPaperForm(target,paperDraft.paper);
+    const review=paperScoreSummary(paper,paperResult(paper));
+    if (review?.total.kind!=='reference') return;
+    const field=target.elements.manual;
+    field.removeAttribute('data-auto-score');
+    field.value=review.total.score;
+    updatePaper(target);
+    target.querySelector('#paper-review-title').focus({preventScroll:true});
   },
   'template-import':()=>batchModal('practice-templates'),
   'outline-import':()=>batchModal('reference-books'),

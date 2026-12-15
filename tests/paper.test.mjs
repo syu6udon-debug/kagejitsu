@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { defaultState, validateState, conversion, unitStats } from '../core.mjs';
-import { importBatch, mergeTemplate, paperSnapshot, paperResult, validatePaper, paperUnitStats, selectedErrors, referenceSuggestions, UNIT_SCORING_VERSION } from '../paper.mjs';
+import { importBatch, mergeTemplate, paperSnapshot, paperResult, paperScoreSummary, validatePaper, paperUnitStats, selectedErrors, referenceSuggestions, UNIT_SCORING_VERSION } from '../paper.mjs';
 
 const fixture = kind => JSON.parse(readFileSync(new URL(`../templates/${kind}.json`,import.meta.url)));
 const [template] = importBatch(fixture('practice-templates'),'practice-templates');
@@ -233,6 +233,44 @@ test('unordered scoring from an older snapshot stays unchanged across serializat
   const current={...earlier,unitScoring:{version:UNIT_SCORING_VERSION}};
   assert.equal(paperResult(validatePaper(current)).score,null);
   assert.equal(paperResult(validatePaper({...current,unitScoring:{...current.unitScoring,marks:{'0:0':0}}})).score,0);
+});
+test('a 100- or 200-point review previews perfect and zero marks before confirmation',()=>{
+  const review = record => paperScoreSummary(record,paperResult(record));
+  for (const max of [100,200]) {
+    const record=paper(0,{scores:[null],sections:[{number:'1',points:max,questions:[
+      {number:'問1',points:max,grading:{kind:'fixed'}},
+    ]}],unitScoring:{version:UNIT_SCORING_VERSION}});
+    for (const [missed,score] of [[[],max],[['0:0'],0]]) {
+      const draft={...record,missed};
+      assert.deepEqual(review(draft).total,{kind:'ready',score,max,assumesAddition:false});
+      assert.equal(paperResult(draft).score,null);
+      assert.deepEqual(review({...draft,confirmed:true}).total,{kind:'calculated',max,score});
+    }
+  }
+});
+test('partial marks give a reference or a bounded range while preserving manual scores and loss evidence',()=>{
+  const review = record => paperScoreSummary(record,paperResult(record));
+  const record=paper(0,{scores:[null,null,null],sections:[
+    {number:'1',points:50,questions:[{number:'問1',points:50,unit:'架空の部分点',grading:{kind:'partial'}}]},
+    {number:'2',points:50,questions:[{number:'問2',points:50,grading:{kind:'fixed'}}]},
+    {number:'3',points:100},
+  ],selected:['2'],choiceGroups:[{count:1,sections:['2','3']}],
+    unitScoring:{version:UNIT_SCORING_VERSION},missed:['0:0']});
+  assert.deepEqual(review(record).total,{kind:'reference',score:50,max:100,assumesAddition:false});
+  assert.equal(review({...record,missed:[]}).total.score,100);
+  assert.deepEqual(review(record).sections.map(row=>row.number),['1','2']);
+  const approved={...record,confirmed:true,manualScore:72};
+  assert.equal(review(approved).total.score,72);
+  assert.equal(review(approved).comparison.score,50);
+  assert.equal(paperUnitStats([{paper:approved,subject:'架空',attempt:'first'}])[0].lossCount,0);
+  const awarded={...approved,manualScore:null,unitScoring:{...record.unitScoring,marks:{'0:0':20}}};
+  assert.equal(review(awarded).total.score,70);
+  const incomplete={...record,sections:[record.sections[0],{...record.sections[1],questions:[
+    {number:'問2',points:25,grading:{kind:'fixed'}}]},record.sections[2]]};
+  assert.deepEqual(review(incomplete).total,{kind:'range',max:100,low:25,high:100,known:25,knownMax:75,assumesAddition:false});
+  assert.equal(review({...record,additive:false}).total.assumesAddition,true);
+  assert.equal(review({...record,totalAdditive:false}).total.kind,'unavailable');
+  assert.equal(review({...record,unverified:true}).total.kind,'unavailable');
 });
 test('75 fictional papers with 2,727 units import without changing conservative round flags',()=>{
   const templates=Array.from({length:75},(_,i)=>({

@@ -1,5 +1,5 @@
 const PREFIX = 'kagejitsu-shell:';
-const CACHE = PREFIX + 'v1.7.3';
+const CACHE = PREFIX + 'v1.7.4';
 const files = [
   './', './index.html', './style.css', './core.mjs', './ui.mjs', './views.mjs',
   './adaptive.mjs', './timing.mjs', './focus.mjs', './focus-ui.mjs', './study-plan.mjs', './strategy.mjs', './strategy-ui.mjs', './study-material.mjs', './exam-labels.mjs', './section-progress.mjs', './section-ui.mjs', './study-plan-ui.mjs', './paper.mjs', './paper-ui.mjs', './forms.mjs', './app.mjs', './demo.mjs', './manifest.webmanifest',

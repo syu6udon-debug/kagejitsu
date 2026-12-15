@@ -287,6 +287,54 @@ export function paperResult(paper) {
     eligible:previewSubtotal !== null, useInferred, conflictingConfirmation };
 }
 
+export const paperUnitPreview = (unit, missed) => unit.score ?? (unit.mode==='manual' ? (missed.has(unit.key) ? 0 : unit.points) : null);
+
+// Display-only estimates. Saving and weakness analysis continue to use paperResult.
+export function paperScoreSummary(paper, result) {
+  if (!result) return null;
+  const missed = new Set(paper.missed);
+  const sections = result.indices.map(i => {
+    const {number,points:max} = paper.sections[i];
+    const score = result.sectionScores[i];
+    const row = {i,number,max};
+    if (score!==null) return {...row,score,kind:paper.scores[i]!==null?'manual':'calculated',
+      conflict:result.sectionConflicts.includes(i)};
+    if (paper.unverified) return {...row,kind:'unavailable'};
+    const allocation = result.allocations[i];
+    const preview = result.previewScores[i];
+    if (!allocation?.canSum) {
+      return preview!==null ? {...row,score:preview,kind:'ready'} :
+        {...row,kind:'range',low:0,high:max,known:0,knownMax:0};
+    }
+    const remainder = paper.unitScoring?.remainders?.[i];
+    const units = allocation.units.filter(unit=>unit.mode==='binary' || unit.mode==='manual');
+    const known = sum(units.map(unit=>paperUnitPreview(unit,missed)).concat(remainder??0));
+    if (allocation.remainingMax!==null && remainder===undefined) {
+      return {...row,kind:'range',low:allocation.minimum,high:allocation.maximum,known,
+        knownMax:sum(units.map(unit=>unit.points))};
+    }
+    return {...row,score:known,kind:preview!==null && allocation.accepted?'ready':'reference',
+      low:allocation.minimum,high:allocation.maximum};
+  });
+  const {max} = result;
+  const assumesAddition = result.needsTotalConfirmation && !paper.unitScoring.total;
+  let preview = {kind:'unavailable',max};
+  if (!paper.unverified && paper.totalAdditive!==false) {
+    if (sections.some(row=>row.kind==='range')) {
+      preview = {kind:'range',max,assumesAddition,low:sum(sections.map(row=>row.low??row.score)),
+        high:sum(sections.map(row=>row.high??row.score)),known:sum(sections.map(row=>row.known??row.score)),
+        knownMax:sum(sections.map(row=>row.knownMax??row.max))};
+    } else {
+      const reference = paper.confirmed || assumesAddition || sections.some(row=>row.kind==='reference');
+      preview = {kind:reference?'reference':'ready',max,score:sum(sections.map(row=>row.score)),assumesAddition};
+    }
+  }
+  const total = paper.manualScore!==null ? {kind:'manual',max,score:paper.manualScore} :
+    result.autoTotal!==null ? {kind:'calculated',max,score:result.autoTotal} : preview;
+  return {sections,total,
+    comparison:total.kind==='manual' && preview.score!==undefined && preview.score!==total.score ? preview : null};
+}
+
 export function paperUnitStats(records) {
   const units = new Map();
   for (const { paper, subject, attempt } of records) {

@@ -1,8 +1,8 @@
 const PREFIX = 'kagejitsu-shell:';
-const CACHE = PREFIX + 'v1.7.5';
+const CACHE = PREFIX + 'v1.8.0-knowledge-cards';
 const files = [
   './', './index.html', './style.css', './core.mjs', './ui.mjs', './views.mjs',
-  './adaptive.mjs', './timing.mjs', './focus.mjs', './focus-ui.mjs', './study-plan.mjs', './strategy.mjs', './strategy-ui.mjs', './study-material.mjs', './exam-labels.mjs', './section-progress.mjs', './section-ui.mjs', './study-plan-ui.mjs', './paper.mjs', './paper-ui.mjs', './forms.mjs', './app.mjs', './demo.mjs', './manifest.webmanifest',
+  './adaptive.mjs', './timing.mjs', './focus.mjs', './focus-ui.mjs', './knowledge.mjs', './knowledge-ui.mjs', './study-plan.mjs', './strategy.mjs', './strategy-ui.mjs', './study-material.mjs', './exam-labels.mjs', './section-progress.mjs', './section-ui.mjs', './study-plan-ui.mjs', './paper.mjs', './paper-ui.mjs', './forms.mjs', './app.mjs', './demo.mjs', './manifest.webmanifest',
   './assets/library.webp', './assets/icon-192.png', './assets/icon-512.png',
   './assets/apple-touch-icon.png', './templates/answer-key.json', './templates/practice-templates.json', './templates/reference-books.json',
 ].map(path => new URL(path, self.registration.scope).href);

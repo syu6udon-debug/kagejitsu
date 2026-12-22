@@ -1,15 +1,15 @@
 import { addDays, today, id } from './core.mjs';
 const dictionary=[
-{subject:'物理',front:'運動量保存則',back:'外力の力積が 0（または無視できる）なら、系の全運動量は保存される。\n\n\\(m_1\\vec v_1+m_2\\vec v_2=m_1\\vec v_1\\prime+m_2\\vec v_2\\prime\\)',aliases:['うんどうりょうほぞんそく','運動量保存'],source:'https://ja.wikipedia.org/wiki/運動量保存の法則'},
-{subject:'物理',front:'反発係数',back:'衝突前後の接触面に垂直な相対速度の大きさの比。\n\n\\(e=\\frac{\\text{離れる速さ}}{\\text{近づく速さ}}\\)',aliases:['はんぱつけいすう'],source:'https://ja.wikipedia.org/wiki/反発係数'},
-{subject:'物理',front:'等加速度直線運動の公式',back:'加速度 a が一定の直線運動。\n\n\\(v=v_0+at\\)\n\\(x=x_0+v_0t+\\frac12at^2\\)\n\\(v^2-v_0^2=2a(x-x_0)\\)',aliases:['とうかそくどちょくせんうんどう','等加速度'],source:'https://ja.wikipedia.org/wiki/等加速度直線運動'},
-{subject:'物理',front:'運動エネルギー',back:'質量 m、速さ v の物体がもつ運動エネルギー。\n\n\\(K=\\frac12mv^2\\)',aliases:['うんどうえねるぎー'],source:'https://ja.wikipedia.org/wiki/運動エネルギー'},
-{subject:'物理',front:'フックの法則',back:'ばねの弾性力は、弾性限界内で変位に比例し、変位と反対向き。\n\n\\(F=-kx\\)（k はばね定数）',aliases:['ふっくのほうそく'],source:'https://ja.wikipedia.org/wiki/フックの法則'},
-{subject:'物理',front:'万有引力の法則',back:'質量 m_1、m_2 の物体間距離 r のとき、引力の大きさは\n\n\\(F=G\\frac{m_1m_2}{r^2}\\)',aliases:['ばんゆういんりょく'],source:'https://ja.wikipedia.org/wiki/万有引力'},
-{subject:'数学',front:'二次方程式の解の公式',back:'\\(ax^2+bx+c=0\\quad(a\\ne0)\\)\n\n\\(x=\\frac{-b\\pm\\sqrt{b^2-4ac}}{2a}\\)',aliases:['にじほうていしき','解の公式'],source:'https://ja.wikipedia.org/wiki/二次方程式'},
-{subject:'数学',front:'等差数列の和',back:'初項 a_1、公差 d、項数 n、末項 a_n のとき\n\n\\(S_n=\\frac{n(a_1+a_n)}2\\)\n\n\\(S_n=\\frac n2\\{2a_1+(n-1)d\\}\\)',aliases:['とうさすうれつ'],source:'https://ja.wikipedia.org/wiki/等差数列'},
-{subject:'数学',front:'等比数列の和',back:'初項 a、公比 r、項数 n のとき\n\n\\(r\\ne1: S_n=a\\frac{1-r^n}{1-r}\\)\n\\(r=1: S_n=na\\)',aliases:['とうひすうれつ'],source:'https://ja.wikipedia.org/wiki/等比数列'},
-{subject:'化学',front:'物質量 n と粒子数 N',back:'アボガドロ定数 N_A を用いると\n\n\\(N=nN_A\\)\n\nモル質量 M、質量 m との関係は\n\n\\(n=\\frac mM\\)',aliases:['ぶっしつりょう','アボガドロ定数'],source:'https://ja.wikipedia.org/wiki/物質量'}];
+{subject:'物理',front:'運動量保存則',back:'外力の力積が 0（または無視できる）なら、系の全運動量は保存される。\n\nm₁v⃗₁ + m₂v⃗₂ = m₁v⃗₁′ + m₂v⃗₂′',aliases:['うんどうりょうほぞんそく','運動量保存'],source:'https://ja.wikipedia.org/wiki/運動量保存の法則'},
+{subject:'物理',front:'反発係数',back:'衝突前後の接触面に垂直な相対速度の大きさの比。\n\ne = 離れる速さ ÷ 近づく速さ',aliases:['はんぱつけいすう'],source:'https://ja.wikipedia.org/wiki/反発係数'},
+{subject:'物理',front:'等加速度直線運動の公式',back:'加速度 a が一定の直線運動。\n\nv = v₀ + at\nx = x₀ + v₀t + ½at²\nv² − v₀² = 2a(x − x₀)',aliases:['とうかそくどちょくせんうんどう','等加速度'],source:'https://ja.wikipedia.org/wiki/等加速度直線運動'},
+{subject:'物理',front:'運動エネルギー',back:'質量 m、速さ v の物体がもつ運動エネルギー。\n\nK = ½mv²',aliases:['うんどうえねるぎー'],source:'https://ja.wikipedia.org/wiki/運動エネルギー'},
+{subject:'物理',front:'フックの法則',back:'ばねの弾性力は、弾性限界内で変位に比例し、変位と反対向き。\n\nF = −kx（k はばね定数）',aliases:['ふっくのほうそく'],source:'https://ja.wikipedia.org/wiki/フックの法則'},
+{subject:'物理',front:'万有引力の法則',back:'質量 m_1、m_2 の物体間距離 r のとき、引力の大きさは\n\nF = Gm₁m₂/r²',aliases:['ばんゆういんりょく'],source:'https://ja.wikipedia.org/wiki/万有引力'},
+{subject:'数学',front:'二次方程式の解の公式',back:'ax² + bx + c = 0（a ≠ 0）\n\nx = (−b ± √(b² − 4ac)) / 2a',aliases:['にじほうていしき','解の公式'],source:'https://ja.wikipedia.org/wiki/二次方程式'},
+{subject:'数学',front:'等差数列の和',back:'初項 a_1、公差 d、項数 n、末項 a_n のとき\n\nSₙ = n(a₁ + aₙ) / 2\n\nSₙ = n{2a₁ + (n − 1)d} / 2',aliases:['とうさすうれつ'],source:'https://ja.wikipedia.org/wiki/等差数列'},
+{subject:'数学',front:'等比数列の和',back:'初項 a、公比 r、項数 n のとき\n\nr ≠ 1：Sₙ = a(1 − rⁿ)/(1 − r)\nr = 1：Sₙ = na',aliases:['とうひすうれつ'],source:'https://ja.wikipedia.org/wiki/等比数列'},
+{subject:'化学',front:'物質量 n と粒子数 N',back:'アボガドロ定数 N_A を用いると\n\nN = nNₐ\n\nモル質量 M、質量 m との関係は\n\nn = m/M',aliases:['ぶっしつりょう','アボガドロ定数'],source:'https://ja.wikipedia.org/wiki/物質量'}];
 const normalize=v=>String(v??'').normalize('NFKC').toLocaleLowerCase('ja').replace(/[\s　・＝=]/g,'');
 export const dueKnowledgeCards=(s,d=today())=>(s.knowledgeCards??[]).filter(c=>c.due&&c.due<=d).sort((a,b)=>a.due.localeCompare(b.due));
 export const upcomingKnowledgeCards=(s,d=today())=>(s.knowledgeCards??[]).filter(c=>c.due&&c.due>d).sort((a,b)=>a.due.localeCompare(b.due));

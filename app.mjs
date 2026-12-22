@@ -22,6 +22,8 @@ import { scheduleForm, studyPreview } from './study-plan-ui.mjs';
 
 import { morningPlan, recordForecast, plannedExamMinutes, reviseToday, focusReviews, focusReviewDone, planSubject, measuredMinutes, postFocusTime } from './focus.mjs';
 import { focusWork, focusSummary, focusTimeField } from './focus-ui.mjs';
+import { createKnowledgeCard, markKnowledgeCard, lookupKnowledge } from './knowledge.mjs';
+import { knowledgeForm, knowledgeSearchResults } from './knowledge-ui.mjs';
 
 const STORAGE_KEY = 'kagejitsu:state:v1';
 const BACKUP_OPERATION_KEY = 'kagejitsu:backup-operation';
@@ -699,18 +701,21 @@ const actions = {
     }
   },
   session:k=>modal('学習時間を記録',sessionForm(state,find('sessions',k))),
+  'knowledge-edit':(k,data={})=>modal(k?'暗記カードを編集':'暗記カードを追加',knowledgeForm(state,k?find('knowledgeCards',k):{front:data.front??'',back:data.back??'',subject:data.subject??'その他',source:data.source??''})),
+  'knowledge-from-search':(k,data)=>actions['knowledge-edit']('',data),
   'update-app':()=>{
     if (dialog.open) throw Error('入力を保存して閉じてから更新してください。');
     reloadOnUpdate=true;
     registration?.waiting?.postMessage('ACTIVATE_UPDATE');
   },
 };
+for (const [action,rating] of Object.entries({'knowledge-again':'again','knowledge-hard':'hard','knowledge-good':'good','knowledge-easy':'easy'})) actions[action]=k=>{const card=(state.knowledgeCards??[]).find(row=>row.id===k);if(!card)throw Error('暗記カードが見つかりません。');change(next=>{next.knowledgeCards??=[];upsert(next.knowledgeCards,markKnowledgeCard(card,rating));});toast('暗記カードの復習結果を記録しました。');};
 for (const [action,mark] of Object.entries(reviewMarks)) actions[action]=k=>{
   change(next=>upsert(next.reviews,markReview(find('reviews',k),mark)));
   toast('復習結果を記録しました。');
 };
 for (const [action,group] of Object.entries({
-  practice:'practices',book:'books',review:'reviews',plan:'plans',university:'universities',key:'keys',session:'sessions',
+  practice:'practices',book:'books',review:'reviews',knowledge:'knowledgeCards',plan:'plans',university:'universities',key:'keys',session:'sessions',
 })) actions['delete-'+action]=k=>{
   if (confirmDelete(group,k) && dialog.open) {
     if (group==='keys') actions.auto();
@@ -907,6 +912,8 @@ const submissions = {
     });
     finish();
   },
+  'knowledge-edit':(data,k)=>{const old=(state.knowledgeCards??[]).find(row=>row.id===k);const row={...createKnowledgeCard(),...old,id:k||id(),subject:data.get('subject'),front:data.get('front').trim(),back:data.get('back').trim(),tags:data.get('tags').trim(),source:data.get('source').trim()};if(!row.front||!row.back)throw Error('表と裏を入力してください。');if(row.source&&!/^https:\/\//i.test(row.source))throw Error('出典URLは https:// から入力してください。');change(next=>{next.knowledgeCards??=[];upsert(next.knowledgeCards,row);});finish('暗記カードを保存しました。');},
+  'knowledge-search':async data=>{const q=data.get('query').trim();if(!q)throw Error('検索語を入力してください。');const result=await lookupKnowledge(q);modal('アプリ内検索結果',knowledgeSearchResults(result,q));},
   'review-edit':(data,k)=>{
     const old=find('reviews',k);
     const row=newReview({...old,...strings(data,'title subject number unit mode due'),carry:data.has('carry')});

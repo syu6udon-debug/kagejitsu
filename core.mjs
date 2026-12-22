@@ -24,7 +24,7 @@ export const pct = (score, max) => Math.round(1000 * score / max) / 10;
 export const ordered = rows => [...rows].reverse().sort((a, b) => b.date.localeCompare(a.date) || b.created - a.created);
 export const defaultState = () => ({
   version: 3, practiceTemplates: [], settings: { theme: 'system', mode: 'common', budget: 120, targets: {}, subjects: structuredClone(SUBJECTS) },
-  practices: [], books: [], reviews: [], plans: [], sessions: [], keys: [], timer: null,
+  practices: [], books: [], reviews: [], knowledgeCards: [], plans: [], sessions: [], keys: [], timer: null,
   universities: [{ id: 'kyushu', name: '九州大学', department: '理学部 物理学科', method: '', date: '', target: null, weights: [], secondary: [] }],
 });
 export const latest = (state, subject, mode = 'common', predicate = () => true) =>
@@ -239,6 +239,7 @@ export function validateState(data) {
   const bookNumbers = new Map(data.books.map(book => [book.id, new Set(book.numbers)]));
   check(data.reviews.every(r => (!r.bookId || (r.sectionId ? bookIds.has(r.bookId) : bookNumbers.get(r.bookId)?.has(r.number))) &&
     (!r.practiceId || practiceIds.has(r.practiceId))), '復習の参照');
+  check(data.knowledgeCards===undefined || rows(data.knowledgeCards, r => name(r.subject) && name(r.front) && name(r.back) && str(r.tags,500) && str(r.source,1000) && date(r.created) && int(r.step,0,7) && int(r.interval,1,365) && (r.due==='' || date(r.due)) && arr(r.history, h => object(h) && date(h.date) && ['again','hard','good','easy'].includes(h.rating),500)), '暗記カード');
   check(rows(data.plans, r => date(r.date) && name(r.title) && int(r.minutes, 0, 720) && str(r.reason) && typeof r.done === 'boolean' &&
     (r.startedAt===undefined || timestamp(r.startedAt)) && (r.deferredOn===undefined || date(r.deferredOn)) &&
     (r.completedOn===undefined || date(r.completedOn)) && (r.completedNote===undefined || str(r.completedNote,300)) && (r.locked===undefined || typeof r.locked==='boolean') && (r.auto===undefined || planMetadata(r.auto))), '学習計画');

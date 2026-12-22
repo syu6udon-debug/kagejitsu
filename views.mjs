@@ -3,6 +3,7 @@ import { examLabels, practiceLabel, planLabel } from './exam-labels.mjs';
 import { bookTarget } from './study-material.mjs';
 import { learningEvidence } from './adaptive.mjs';
 import { nextAction } from './focus-ui.mjs';
+import { knowledgePanel } from './knowledge-ui.mjs';
 import { paperResult, paperUnitStats, selectedErrors, paperError, referenceSuggestions } from './paper.mjs';
 import {
   escape as e, today, daysUntil, EXAM_FIRST, EXAM_LAST, ordered, dueReviews, activeReviews,
@@ -193,7 +194,8 @@ export function review(state) {
     ${list('未克服の問題',unmastered,r=>reviewRow(state,r,false),'×・△の問題はありません。')}
     ${expired.length ? list('過去の未実施予定',expired,p=>`<div class="row"><div><strong>${e(planLabel(p,labels))}</strong><p><small>${summaryDate(p.date)} · 未実施</small></p></div>
       ${btn('削除','delete-plan',p.id,'danger ghost')}</div>`,'') : ''}
-    ${list('達成済み',completed,p=>planRow(state,p,labels,true),'達成済みの課題はありません。')}`;
+    ${list('達成済み',completed,p=>planRow(state,p,labels,true),'達成済みの課題はありません。')}
+    ${knowledgePanel(state)}`;
 }
 function chart(values, label) {
   if (!values.length) return empty('表示できる記録はありません。','analytics');

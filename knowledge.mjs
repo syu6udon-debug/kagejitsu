@@ -10,7 +10,7 @@ const dictionary=[
 {subject:'数学',front:'等差数列の和',back:'初項 a_1、公差 d、項数 n、末項 a_n のとき\n\n\\(S_n=\\frac{n(a_1+a_n)}2\\)\n\n\\(S_n=\\frac n2\\{2a_1+(n-1)d\\}\\)',aliases:['とうさすうれつ'],source:'https://ja.wikipedia.org/wiki/等差数列'},
 {subject:'数学',front:'等比数列の和',back:'初項 a、公比 r、項数 n のとき\n\n\\(r\\ne1: S_n=a\\frac{1-r^n}{1-r}\\)\n\\(r=1: S_n=na\\)',aliases:['とうひすうれつ'],source:'https://ja.wikipedia.org/wiki/等比数列'},
 {subject:'化学',front:'物質量 n と粒子数 N',back:'アボガドロ定数 N_A を用いると\n\n\\(N=nN_A\\)\n\nモル質量 M、質量 m との関係は\n\n\\(n=\\frac mM\\)',aliases:['ぶっしつりょう','アボガドロ定数'],source:'https://ja.wikipedia.org/wiki/物質量'}];
-const normalize=v=>String(v??'').normalize('NFKC').toLocaleLowerCase('ja').replace(/[\\s　・＝=]/g,'');
+const normalize=v=>String(v??'').normalize('NFKC').toLocaleLowerCase('ja').replace(/[\s　・＝=]/g,'');
 export const dueKnowledgeCards=(s,d=today())=>(s.knowledgeCards??[]).filter(c=>c.due&&c.due<=d).sort((a,b)=>a.due.localeCompare(b.due));
 export const upcomingKnowledgeCards=(s,d=today())=>(s.knowledgeCards??[]).filter(c=>c.due&&c.due>d).sort((a,b)=>a.due.localeCompare(b.due));
 export function createKnowledgeCard(v={}){const d=today();return {id:id(),subject:'その他',front:'',back:'',tags:'',source:'',created:d,step:0,interval:2,due:addDays(d,2),history:[],...v};}

@@ -701,7 +701,7 @@ const actions = {
     }
   },
   session:k=>modal('学習時間を記録',sessionForm(state,find('sessions',k))),
-  'knowledge-edit':(k,data={})=>modal(k?'暗記カードを編集':'暗記カードを追加',knowledgeForm(state,k?find('knowledgeCards',k):{front:data.front??'',back:data.back??'',subject:data.subject??'その他',source:data.source??''})),
+  'knowledge-edit':(k,data={})=>modal(k?'暗記カードを編集':'暗記カードを追加',knowledgeForm(state,k?find('knowledgeCards',k):{front:data.front??'',back:data.back??data.definition??'',definition:data.definition??data.back??'',formula:data.formula??'',subject:data.subject??'その他',source:data.source??''})),
   'knowledge-from-search':(k,data)=>actions['knowledge-edit']('',data),
   'update-app':()=>{
     if (dialog.open) throw Error('入力を保存して閉じてから更新してください。');
@@ -912,7 +912,7 @@ const submissions = {
     });
     finish();
   },
-  'knowledge-edit':(data,k)=>{const old=(state.knowledgeCards??[]).find(row=>row.id===k);const row={...createKnowledgeCard(),...old,id:k||id(),subject:data.get('subject'),front:data.get('front').trim(),back:data.get('back').trim(),tags:data.get('tags').trim(),source:data.get('source').trim()};if(!row.front||!row.back)throw Error('表と裏を入力してください。');if(row.source&&!/^https:\/\//i.test(row.source))throw Error('出典URLは https:// から入力してください。');change(next=>{next.knowledgeCards??=[];upsert(next.knowledgeCards,row);});finish('暗記カードを保存しました。');},
+  'knowledge-edit':(data,k)=>{const old=(state.knowledgeCards??[]).find(row=>row.id===k);const row={...createKnowledgeCard(),...old,id:k||id(),subject:data.get('subject'),front:data.get('front').trim(),definition:data.get('definition').trim(),formula:data.get('formula').trim(),back:[data.get('definition').trim(),data.get('formula').trim()].filter(Boolean).join('\n\n'),tags:data.get('tags').trim(),source:data.get('source').trim()};if(!row.front||(!row.definition&&!row.formula))throw Error('用語と、意味・定義または公式のどちらかを入力してください。');if(row.source&&!/^https:\/\//i.test(row.source))throw Error('出典URLは https:// から入力してください。');change(next=>{next.knowledgeCards??=[];upsert(next.knowledgeCards,row);});finish('暗記カードを保存しました。');},
   'knowledge-search':async data=>{const q=data.get('query').trim();if(!q)throw Error('検索語を入力してください。');const result=await lookupKnowledge(q);modal('アプリ内検索結果',knowledgeSearchResults(result,q));},
   'review-edit':(data,k)=>{
     const old=find('reviews',k);

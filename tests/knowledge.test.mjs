@@ -32,3 +32,11 @@ test('due cards are listed independently from question reviews',()=>{
   assert.equal(dueKnowledgeCards(state,'2026-12-20').length,1);
   assert.doesNotThrow(()=>validateState(state));
 });
+
+
+test('restitution coefficient lookup exposes a definition and a separate formula',()=>{
+  const card=localKnowledgeSearch('はんぱつけいすう')[0];
+  assert.match(card.definition,/相対速度/);
+  assert.match(card.formula,/e =/);
+  assert.match(card.formula,/v₂′/);
+});
